@@ -8,7 +8,7 @@
 #/////////////////////////////////////////////////////////////////////////////
 
 cmake_minimum_required(VERSION 3.28)
-project(malama VERSION 0.3.3 LANGUAGES CXX)
+project(malama VERSION 0.4.0 LANGUAGES CXX)
 
 if(POLICY CMP0167)
   cmake_policy(SET CMP0167 NEW)
@@ -18,6 +18,8 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(MALAMA_NATIVE_ARCH "Enable -march=native optimization for local host CPU" OFF)
 
 # Hardened Compiler Diagnostic and Optimization Configurations
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -33,10 +35,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     -Wnon-virtual-dtor
     -Wunused
     -O3
-    -march=native
     -fno-plt
     -fstack-protector-strong
   )
+  if(MALAMA_NATIVE_ARCH)
+    add_compile_options(-march=native)
+  endif()
 endif()
 
 # Append custom script path matrices into global index arrays
@@ -100,11 +104,6 @@ find_package(Boost REQUIRED COMPONENTS cobalt)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(POPPLER_CPP REQUIRED IMPORTED_TARGET poppler-cpp)
-
-#------------------------------------------------------------------------------
-# Interactive System Dependency Checking Matrix Blocks
-#------------------------------------------------------------------------------
-find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLIB2 REQUIRED IMPORTED_TARGET glib-2.0)
 
 #------------------------------------------------------------------------------
@@ -155,7 +154,6 @@ target_link_libraries(
     spdlog::spdlog
     Boost::cobalt
     LibArchive::LibArchive
-    ${wxWidgets_LIBRARIES}
 )
 
 #------------------------------------------------------------------------------
@@ -165,8 +163,8 @@ add_executable(
   malama
   src/main.cpp
   src/ui/chat_panel.cpp
-  src/ui/context_bar.cpp
   src/ui/error_banner.cpp
+  src/ui/generation_ring.cpp
   src/ui/main_frame.cpp
   src/ui/session_params_dlg.cpp
   src/ui/settings_dialog.cpp

@@ -1,6 +1,6 @@
 // /////////////////////////////////////////////////////////////////////////////
 // Name:        src/ui/settings_dialog.cpp
-// Purpose:     Implements preferences configurations with dynamic engine checks
+// Purpose:     Implements preferences configurations with non-blocking engine checks
 // Author:      Wanjare S. <samuelwanjare@protonmail.com>
 // Created:     2026-06-12
 // Copyright:   (c) 2026 Magpiny. All rights reserved.
@@ -12,18 +12,22 @@
 #include "ui/settings_dialog.hpp"
 
 #include <algorithm>
-#include <boost/asio.hpp>
-#include <cstdlib>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+#include <chrono>
 #include <glaze/glaze.hpp>
 #include <new>
+#include <spdlog/spdlog.h>
 #include <thread>
+#include <wx/app.h>
 #include <wx/button.h>
-#include <wx/fontenum.h>  // Dynamic native system font discovery pipeline
+#include <wx/fontenum.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
-
-#include "spdlog/spdlog.h"
+#include <wx/weakref.h>
 
 namespace malama::network {
 
@@ -51,29 +55,29 @@ struct glz::meta<malama::network::OllamaTagsResponse> {
 
 namespace malama::ui {
 
-// Named Constants to cleanly bypass tracking magic sizing attributes
 namespace local_ui_constants {
-constexpr int dialog_width = 500;
-constexpr int dialog_height = 620;
+constexpr int dialog_width = 540;
+constexpr int dialog_height = 700;
 constexpr int grid_columns = 2;
 constexpr int layout_gap_v = 8;
 constexpr int layout_gap_h = 8;
 constexpr int notebook_padding = 10;
 constexpr int component_spacing = 5;
 constexpr int min_font_point = 8;
-constexpr int max_font_point = 36;
+constexpr int max_font_point = 40;
+constexpr int probe_timeout_seconds = 3;
 }  // namespace local_ui_constants
 
 SettingsDialog::SettingsDialog(wxWindow *parent_ptr)
     : wxDialog(parent_ptr, wxID_ANY, "malama Preferences", wxDefaultPosition,
-               wxSize(local_ui_constants::dialog_width, local_ui_constants::dialog_height)) {
+               wxSize(local_ui_constants::dialog_width, local_ui_constants::dialog_height),
+               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER) {
     m_local_config = config::ConfigManager::get_instance().get_config();
     setup_layout();
     populate_data();
 }
 
-auto SettingsDialog::setup_layout() noexcept -> void {
-    // Allocation Exception Safeguard Pipeline
+void SettingsDialog::setup_layout() noexcept {
     auto *main_sizer = new (std::nothrow) wxBoxSizer(wxVERTICAL);
     m_notebook_ptr = new (std::nothrow) wxNotebook(this, wxID_ANY);
 
@@ -166,7 +170,7 @@ auto SettingsDialog::setup_layout() noexcept -> void {
     m_notebook_ptr->AddPage(interaction_panel, "Interaction");
 
     // =========================================================================
-    // 3. EXTENDED CUSTOM APPEARANCE CONFIGURATION PANE (v0.2.6 Focus)
+    // 3. APPEARANCE CONFIGURATION PANE (Sidebar + Dedicated Chat Canvas)
     // =========================================================================
     auto *appearance_panel = new (std::nothrow) wxPanel(m_notebook_ptr);
     auto *appearance_sizer = new (std::nothrow)
@@ -180,7 +184,6 @@ auto SettingsDialog::setup_layout() noexcept -> void {
     }
     appearance_sizer->AddGrowableCol(1, 1);
 
-    // Instantiate System Custom Pickers via Safe Auto Syntax Passing
     m_bg_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
     m_surface_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
     m_text_primary_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
@@ -188,21 +191,30 @@ auto SettingsDialog::setup_layout() noexcept -> void {
     m_code_bg_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
     m_sidebar_bg_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
     m_sidebar_text_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
+
+    m_chat_bg_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
+    m_chat_text_picker_ptr = new (std::nothrow) wxColourPickerCtrl(appearance_panel, wxID_ANY);
+    m_chat_font_family_choice_ptr = new (std::nothrow) wxChoice(appearance_panel, wxID_ANY);
+    m_chat_font_size_spin_ptr = new (std::nothrow) wxSpinCtrl(appearance_panel, wxID_ANY);
+
     m_font_family_choice_ptr = new (std::nothrow) wxChoice(appearance_panel, wxID_ANY);
     m_font_size_spin_ptr = new (std::nothrow) wxSpinCtrl(appearance_panel, wxID_ANY);
 
     if ((m_bg_picker_ptr == nullptr) || (m_surface_picker_ptr == nullptr) ||
         (m_text_primary_picker_ptr == nullptr) || (m_text_accent_picker_ptr == nullptr) ||
         (m_code_bg_picker_ptr == nullptr) || (m_sidebar_bg_picker_ptr == nullptr) ||
-        (m_sidebar_text_picker_ptr == nullptr) || (m_font_family_choice_ptr == nullptr) ||
+        (m_sidebar_text_picker_ptr == nullptr) || (m_chat_bg_picker_ptr == nullptr) ||
+        (m_chat_text_picker_ptr == nullptr) || (m_chat_font_family_choice_ptr == nullptr) ||
+        (m_chat_font_size_spin_ptr == nullptr) || (m_font_family_choice_ptr == nullptr) ||
         (m_font_size_spin_ptr == nullptr)) {
         return;
     }
 
     m_font_size_spin_ptr->SetRange(local_ui_constants::min_font_point,
                                    local_ui_constants::max_font_point);
+    m_chat_font_size_spin_ptr->SetRange(local_ui_constants::min_font_point,
+                                        local_ui_constants::max_font_point);
 
-    // Dynamic Discovery and Population of Host System Typography Components
     wxFontEnumerator font_enumerator;
     font_enumerator.EnumerateFacenames();
     auto installed_facenames = font_enumerator.GetFacenames();
@@ -210,27 +222,21 @@ auto SettingsDialog::setup_layout() noexcept -> void {
 
     for (const auto &family_name : installed_facenames) {
         m_font_family_choice_ptr->Append(family_name);
+        m_chat_font_family_choice_ptr->Append(family_name);
     }
 
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "App Font Style:"), 0,
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Chat Canvas Background:"),
+                          0, wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_chat_bg_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Chat Text Color:"), 0,
                           wxALIGN_CENTER_VERTICAL);
-    appearance_sizer->Add(m_font_family_choice_ptr, 0, wxEXPAND);
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "App Font Size (pt):"), 0,
+    appearance_sizer->Add(m_chat_text_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Chat Font Style:"), 0,
                           wxALIGN_CENTER_VERTICAL);
-    appearance_sizer->Add(m_font_size_spin_ptr, 0, wxEXPAND);
-
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Main Background:"), 0,
+    appearance_sizer->Add(m_chat_font_family_choice_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Chat Font Size (pt):"), 0,
                           wxALIGN_CENTER_VERTICAL);
-    appearance_sizer->Add(m_bg_picker_ptr, 0, wxEXPAND);
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Surface Color:"), 0,
-                          wxALIGN_CENTER_VERTICAL);
-    appearance_sizer->Add(m_surface_picker_ptr, 0, wxEXPAND);
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Primary Typography:"), 0,
-                          wxALIGN_CENTER_VERTICAL);
-    appearance_sizer->Add(m_text_primary_picker_ptr, 0, wxEXPAND);
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Accent Highlights:"), 0,
-                          wxALIGN_CENTER_VERTICAL);
-    appearance_sizer->Add(m_text_accent_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(m_chat_font_size_spin_ptr, 0, wxEXPAND);
 
     appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Sidebar Background:"), 0,
                           wxALIGN_CENTER_VERTICAL);
@@ -239,7 +245,26 @@ auto SettingsDialog::setup_layout() noexcept -> void {
                           wxALIGN_CENTER_VERTICAL);
     appearance_sizer->Add(m_sidebar_text_picker_ptr, 0, wxEXPAND);
 
-    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Code Area Tint:"), 0,
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "UI Font Style:"), 0,
+                          wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_font_family_choice_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "UI Font Size (pt):"), 0,
+                          wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_font_size_spin_ptr, 0, wxEXPAND);
+
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Window Background:"), 0,
+                          wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_bg_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Input Surface Color:"), 0,
+                          wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_surface_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Primary UI Text:"), 0,
+                          wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_text_primary_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Accent Highlights:"), 0,
+                          wxALIGN_CENTER_VERTICAL);
+    appearance_sizer->Add(m_text_accent_picker_ptr, 0, wxEXPAND);
+    appearance_sizer->Add(new wxStaticText(appearance_panel, wxID_ANY, "Code Block Background:"), 0,
                           wxALIGN_CENTER_VERTICAL);
     appearance_sizer->Add(m_code_bg_picker_ptr, 0, wxEXPAND);
 
@@ -247,7 +272,7 @@ auto SettingsDialog::setup_layout() noexcept -> void {
     m_notebook_ptr->AddPage(appearance_panel, "Appearance");
 
     // =========================================================================
-    // 4. ACTION INTERFACE BUTTON RUNTIME CONTROL
+    // 4. ACTION BUTTONS
     // =========================================================================
     auto *btn_sizer = new (std::nothrow) wxBoxSizer(wxHORIZONTAL);
     auto *save_btn = new (std::nothrow) wxButton(this, wxID_ANY, "Save Settings");
@@ -267,15 +292,64 @@ auto SettingsDialog::setup_layout() noexcept -> void {
     SetSizer(main_sizer);
 }
 
-auto SettingsDialog::populate_data() noexcept -> void {
-    m_host_input_ptr->SetValue(m_local_config.m_engine.m_host);
-    m_port_input_ptr->SetValue(m_local_config.m_engine.m_port);
+void SettingsDialog::populate_data() noexcept {
+    m_host_input_ptr->SetValue(wxString::FromUTF8(m_local_config.m_engine.m_host));
+    m_port_input_ptr->SetValue(wxString::FromUTF8(m_local_config.m_engine.m_port));
     m_thinking_check_ptr->SetValue(m_local_config.m_engine.m_thinking_enabled);
 
-    std::string active_host = m_local_config.m_engine.m_host;
-    std::string active_port = m_local_config.m_engine.m_port;
-    auto available_models = fetch_local_models(active_host, active_port);
+    // Pre-populate current active model while async probe runs off the UI thread
+    m_model_choice_ptr->Clear();
+    m_model_choice_ptr->Append(wxString::FromUTF8(m_local_config.m_engine.m_active_model));
+    m_model_choice_ptr->SetSelection(0);
+    m_status_label_ptr->SetLabel("Checking Ollama...");
 
+    populate_models_async(m_local_config.m_engine.m_host, m_local_config.m_engine.m_port);
+
+    m_delay_spin_ptr->SetValue(m_local_config.m_interaction.m_typewriter_delay_ms);
+
+    const auto &app = m_local_config.m_appearance;
+    m_bg_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_bg_color)));
+    m_surface_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_surface_color)));
+    m_text_primary_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_text_primary)));
+    m_text_accent_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_text_accent)));
+    m_code_bg_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_code_bg)));
+
+    m_sidebar_bg_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_sidebar_bg)));
+    m_sidebar_text_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_sidebar_text)));
+
+    m_chat_bg_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_chat_bg)));
+    m_chat_text_picker_ptr->SetColour(wxColour(wxString::FromUTF8(app.m_chat_text)));
+    m_chat_font_size_spin_ptr->SetValue(app.m_chat_font_size);
+
+    if (const int chat_font_idx =
+            m_chat_font_family_choice_ptr->FindString(wxString::FromUTF8(app.m_chat_font_family));
+        chat_font_idx != wxNOT_FOUND) {
+        m_chat_font_family_choice_ptr->SetSelection(chat_font_idx);
+    }
+
+    m_font_size_spin_ptr->SetValue(app.m_font_size);
+    if (const int matching_font_index =
+            m_font_family_choice_ptr->FindString(wxString::FromUTF8(app.m_font_family));
+        matching_font_index != wxNOT_FOUND) {
+        m_font_family_choice_ptr->SetSelection(matching_font_index);
+    }
+}
+
+void SettingsDialog::populate_models_async(const std::string &host,
+                                           const std::string &port) noexcept {
+    wxWeakRef<SettingsDialog> weak_self(this);
+    std::thread([weak_self, host, port]() {
+        auto models = fetch_local_models(host, port);
+        wxTheApp->CallAfter([weak_self, models = std::move(models)]() {
+            if (auto *dlg = weak_self.get(); dlg != nullptr) {
+                dlg->apply_fetched_models(models);
+            }
+        });
+    }).detach();
+}
+
+void SettingsDialog::apply_fetched_models(
+    const std::vector<std::string> &available_models) noexcept {
     m_model_choice_ptr->Clear();
     if (available_models.empty()) {
         m_status_label_ptr->SetLabel("Ollama Not Detected (Offline)");
@@ -295,26 +369,7 @@ auto SettingsDialog::populate_data() noexcept -> void {
         }
         m_model_choice_ptr->SetSelection(selected_index);
     }
-    m_delay_spin_ptr->SetValue(m_local_config.m_interaction.m_typewriter_delay_ms);
-
-    // Load custom configuration keys securely into the interface elements
-    m_bg_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_bg_color));
-    m_surface_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_surface_color));
-    m_text_primary_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_text_primary));
-    m_text_accent_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_text_accent));
-    m_code_bg_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_code_bg));
-
-    // Fallback binding for newly added sidebar parameters
-    m_sidebar_bg_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_sidebar_bg));
-    m_sidebar_text_picker_ptr->SetColour(wxColour(m_local_config.m_appearance.m_sidebar_text));
-
-    m_font_size_spin_ptr->SetValue(m_local_config.m_appearance.m_font_size);
-
-    int matching_font_index = m_font_family_choice_ptr->FindString(
-        wxString::FromUTF8(m_local_config.m_appearance.m_font_family));
-    if (matching_font_index != wxNOT_FOUND) {
-        m_font_family_choice_ptr->SetSelection(matching_font_index);
-    }
+    Layout();
 }
 
 auto SettingsDialog::fetch_local_models(const std::string &host, const std::string &port) noexcept
@@ -323,118 +378,115 @@ auto SettingsDialog::fetch_local_models(const std::string &host, const std::stri
     try {
         boost::asio::io_context io_ctx;
         boost::asio::ip::tcp::resolver resolver(io_ctx);
-        auto endpoints = resolver.resolve(host, port);
-        boost::asio::ip::tcp::socket socket(io_ctx);
-        boost::asio::connect(socket, endpoints);
+        boost::beast::tcp_stream stream(io_ctx);
 
-        std::string request = "GET /api/tags HTTP/1.0\r\nHost: " + host + ":" + port + "\r\n\r\n";
-        boost::asio::write(socket, boost::asio::buffer(request));
+        const auto endpoints = resolver.resolve(host, port);
+        stream.expires_after(std::chrono::seconds(local_ui_constants::probe_timeout_seconds));
+        stream.connect(endpoints);
 
-        std::string response_str;
-        char buffer[1024];
-        boost::system::error_code err_code;
+        boost::beast::http::request<boost::beast::http::empty_body> req{
+            boost::beast::http::verb::get, "/api/tags", 11};
+        req.set(boost::beast::http::field::host, host);
+        req.set(boost::beast::http::field::connection, "close");
 
-        while (std::size_t length = socket.read_some(boost::asio::buffer(buffer), err_code)) {
-            response_str.append(buffer, length);
-            if (err_code) {
-                break;
-            }
-        }
+        boost::beast::http::write(stream, req);
 
-        std::size_t body_pos = response_str.find("\r\n\r\n");
-        if (body_pos != std::string::npos) {
-            std::string body_content = response_str.substr(body_pos + 4);
-            if (!body_content.empty() && body_content.front() == '{') {
-                network::OllamaTagsResponse parsed_res{};
-                const auto parse_err =
-                    glz::read<glz::opts{.error_on_unknown_keys = false}>(parsed_res, body_content);
-                if (!parse_err) {
-                    for (const auto &item : parsed_res.models) {
-                        if (!item.m_name.empty()) {
-                            models_list.push_back(item.m_name);
-                        }
+        boost::beast::flat_buffer buffer;
+        boost::beast::http::response<boost::beast::http::string_body> res;
+        boost::beast::http::read(stream, buffer, res);
+
+        boost::system::error_code ec;
+        stream.socket().shutdown(boost::asio::ip::tcp::socket::shutdown_both, ec);
+
+        if (res.result_int() == 200U && !res.body().empty() && res.body().front() == '{') {
+            network::OllamaTagsResponse parsed_res{};
+            const auto parse_err =
+                glz::read<glz::opts{.error_on_unknown_keys = false}>(parsed_res, res.body());
+            if (!parse_err) {
+                for (const auto &item : parsed_res.models) {
+                    if (!item.m_name.empty()) {
+                        models_list.push_back(item.m_name);
                     }
                 }
             }
         }
     } catch (...) {
-        // Safe exception tracking fallback handling for system offline states
+        // Offline or unreachable Ollama instance
     }
     return models_list;
 }
 
-auto SettingsDialog::save_data() noexcept -> void {
+void SettingsDialog::save_data() noexcept {
     auto &confmgr = config::ConfigManager::get_instance();
-    const auto old_config = confmgr.get_config();
 
-    m_local_config.m_engine.m_host = m_host_input_ptr->GetValue().ToStdString();
-    m_local_config.m_engine.m_port = m_port_input_ptr->GetValue().ToStdString();
+    m_local_config.m_engine.m_host = m_host_input_ptr->GetValue().ToStdString(wxConvUTF8);
+    m_local_config.m_engine.m_port = m_port_input_ptr->GetValue().ToStdString(wxConvUTF8);
     m_local_config.m_engine.m_thinking_enabled = m_thinking_check_ptr->GetValue();
 
-    int selection = m_model_choice_ptr->GetSelection();
-    if (selection != wxNOT_FOUND) {
+    if (const int selection = m_model_choice_ptr->GetSelection(); selection != wxNOT_FOUND) {
         m_local_config.m_engine.m_active_model =
-            m_model_choice_ptr->GetString(static_cast<unsigned int>(selection)).ToStdString();
+            m_model_choice_ptr->GetString(static_cast<unsigned int>(selection))
+                .ToStdString(wxConvUTF8);
     }
 
     m_local_config.m_interaction.m_typewriter_delay_ms = m_delay_spin_ptr->GetValue();
 
-    // Map the pickers values back to HTML hex strings
-    m_local_config.m_appearance.m_bg_color =
-        m_bg_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-    m_local_config.m_appearance.m_surface_color =
-        m_surface_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-    m_local_config.m_appearance.m_text_primary =
-        m_text_primary_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-    m_local_config.m_appearance.m_text_accent =
-        m_text_accent_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-    m_local_config.m_appearance.m_code_bg =
-        m_code_bg_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+    auto &app = m_local_config.m_appearance;
+    app.m_bg_color =
+        m_bg_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString(wxConvUTF8);
+    app.m_surface_color =
+        m_surface_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString(wxConvUTF8);
+    app.m_text_primary = m_text_primary_picker_ptr->GetColour()
+                             .GetAsString(wxC2S_HTML_SYNTAX)
+                             .ToStdString(wxConvUTF8);
+    app.m_text_accent = m_text_accent_picker_ptr->GetColour()
+                            .GetAsString(wxC2S_HTML_SYNTAX)
+                            .ToStdString(wxConvUTF8);
+    app.m_code_bg =
+        m_code_bg_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString(wxConvUTF8);
 
-    // Save Sidebar attributes
-    m_local_config.m_appearance.m_sidebar_bg =
-        m_sidebar_bg_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-    m_local_config.m_appearance.m_sidebar_text =
-        m_sidebar_text_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+    app.m_sidebar_bg = m_sidebar_bg_picker_ptr->GetColour()
+                           .GetAsString(wxC2S_HTML_SYNTAX)
+                           .ToStdString(wxConvUTF8);
+    app.m_sidebar_text = m_sidebar_text_picker_ptr->GetColour()
+                             .GetAsString(wxC2S_HTML_SYNTAX)
+                             .ToStdString(wxConvUTF8);
 
-    m_local_config.m_appearance.m_font_size = m_font_size_spin_ptr->GetValue();
+    app.m_chat_bg =
+        m_chat_bg_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString(wxConvUTF8);
+    app.m_chat_text =
+        m_chat_text_picker_ptr->GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString(wxConvUTF8);
+    app.m_chat_font_size = m_chat_font_size_spin_ptr->GetValue();
 
-    int font_selection = m_font_family_choice_ptr->GetSelection();
-    if (font_selection != wxNOT_FOUND) {
-        m_local_config.m_appearance.m_font_family =
+    if (const int chat_font_sel = m_chat_font_family_choice_ptr->GetSelection();
+        chat_font_sel != wxNOT_FOUND) {
+        app.m_chat_font_family =
+            m_chat_font_family_choice_ptr->GetString(static_cast<unsigned int>(chat_font_sel))
+                .ToStdString(wxConvUTF8);
+    }
+
+    app.m_font_size = m_font_size_spin_ptr->GetValue();
+    if (const int font_selection = m_font_family_choice_ptr->GetSelection();
+        font_selection != wxNOT_FOUND) {
+        app.m_font_family =
             m_font_family_choice_ptr->GetString(static_cast<unsigned int>(font_selection))
-                .ToStdString();
+                .ToStdString(wxConvUTF8);
     }
 
+    // update_config sanitizes, persists with 0600 permissions, and notifies observers (OllamaClient)
     confmgr.update_config(m_local_config);
-    confmgr.save_config();
-
-    if (old_config.m_engine.m_active_model != m_local_config.m_engine.m_active_model) {
-        std::jthread restart_worker([]() {
-            [[maybe_unused]] int status = std::system(
-                "systemctl restart ollama 2>/dev/null || systemctl --user restart ollama "
-                "2>/dev/null");
-        });
-        restart_worker.detach();
-    }
 }
 
 void SettingsDialog::on_save([[maybe_unused]] wxCommandEvent &event) noexcept {
     save_data();
-    CallAfter([this]() { EndModal(wxID_OK); });
+    EndModal(wxID_OK);
 }
 
 void SettingsDialog::on_refresh_models([[maybe_unused]] wxCommandEvent &event) noexcept {
-    m_local_config.m_engine.m_host = m_host_input_ptr->GetValue().ToStdString();
-    m_local_config.m_engine.m_port = m_port_input_ptr->GetValue().ToStdString();
-    m_local_config.m_engine.m_thinking_enabled = m_thinking_check_ptr->GetValue();
-
-    int selection = m_model_choice_ptr->GetSelection();
-    if (selection != wxNOT_FOUND) {
-        m_local_config.m_engine.m_active_model =
-            m_model_choice_ptr->GetString(static_cast<unsigned int>(selection)).ToStdString();
-    }
-    populate_data();
+    m_local_config.m_engine.m_host = m_host_input_ptr->GetValue().ToStdString(wxConvUTF8);
+    m_local_config.m_engine.m_port = m_port_input_ptr->GetValue().ToStdString(wxConvUTF8);
+    m_status_label_ptr->SetLabel("Checking Ollama...");
+    populate_models_async(m_local_config.m_engine.m_host, m_local_config.m_engine.m_port);
 }
 
 }  // namespace malama::ui

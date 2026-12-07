@@ -38,7 +38,11 @@ namespace malama::engine::export_sys {
 
     std::string safe_title = session.m_metadata.m_title;
     std::ranges::replace_if(
-        safe_title, [](char xtr) { return !std::isalnum(xtr) && xtr != '_'; }, '_');
+        safe_title,
+        [](char xtr) {
+            return std::isalnum(static_cast<unsigned char>(xtr)) == 0 && xtr != '_';
+        },
+        '_');
 
     std::filesystem::path file_path =
         target_dir / std::format("{}_{}{}", safe_title, session.m_metadata.m_updated_at, ext);

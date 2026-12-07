@@ -24,6 +24,7 @@ enum class token_type : std::uint8_t {
     divider,
     list_unordered,
     list_ordered,
+    blockquote,
     code_block
 };
 

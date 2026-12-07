@@ -11,7 +11,7 @@
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-FCC624.svg?logo=linux&logoColor=black)](#build-requirements)
 [![wxWidgets](https://img.shields.io/badge/UI-wxWidgets%203.3-2F6DB2.svg)](https://www.wxwidgets.org/)
 [![Ollama](https://img.shields.io/badge/backend-Ollama-white.svg?logo=ollama&logoColor=black)](https://ollama.com/)
-[![Version](https://img.shields.io/badge/version-0.3.1-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
 
 [![CI](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml/badge.svg)](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Magpiny/malama?display_name=tag&sort=semver)](https://github.com/Magpiny/malama/releases/latest)
@@ -23,7 +23,7 @@
 ---
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.3.1 user interface" width="100%">
+  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.0 user interface" width="100%">
 </div>
 
 ---
@@ -32,7 +32,8 @@
 
 - [Overview](#overview)
 - [Why Malama?](#why-malama)
-- [What's New in v0.3.1](#whats-new-in-v0.3.1)
+- [What's New in v0.4.0](#whats-new-in-v040)
+- [Roadmap](#roadmap)
   - [Multimodal Asset Ingestion](#multimodal-asset-ingestion)
   - [Context Isolation Boundaries](#context-isolation-boundaries)
   - [Extended Ollama Context Allocation](#extended-ollama-context-allocation)
@@ -88,14 +89,25 @@ Many desktop AI clients are browser applications packaged as desktop programs. M
 
 ---
 
-## What's New in v0.3.1
+## What's New in v0.4.0
 
-### memory
-    - Switch from single-prompt requests to full conversation replay so the model sees prior turns.
-    - The model can now reference previous conversation in a session and use the history(memory/brain) as context
-       to provide more accurate answers
-### website
-   The App has a new beautiful home 
+- **Per-Session Inference Tuning & System Prompts:** Full `/api/chat` `options` (`temperature`, `top_p`, `top_k`, `repeat_penalty`, `num_ctx`) and custom system instructions persisted per session in SQLite, with live title-bar status (`Malama v0.4.0 — model [T=0.70 · ctx=8192 · System Prompt]`).
+- **Animated Generation Progress Ring & Accurate Telemetry:** A double-buffered White → Orange → Green status ring in the sidebar paired with Ollama's ground-truth `eval_count` / `eval_duration` token-per-second calculation.
+- **Full Character & Markdown Rendering:** Native support for `~subscript~`, `^superscript^`, `~~strikethrough~~`, `*italic*`, `***bold italic***`, `[links](https://...)`, blockquotes, safe inline HTML (`<sub>`, `<sup>`, `<s>`, `<del>`), and HTML entities (`&alpha;`, `&rarr;`, `&#x2211;`).
+- **Dedicated Chat Canvas Styling & Quick Zoom:** Independent chat background color, text color, font family, and font size in Preferences, plus live `Ctrl++` / `Ctrl+-` / `Ctrl+0` and `Ctrl+MouseWheel` zoom.
+- **Sub-100 MB Memory & Performance Overhaul:** Zero-copy `SyntaxRegistry`, 30 Hz throttled streaming repaints with cached finalized-turn HTML, indexed code-block actions (eliminating 4× hex HTML bloat), and byte-bounded fragment caching.
+- **Security & Stability Hardening:** Non-blocking Preferences Ollama probe, real stream cancellation (`Esc` or spinner click) with socket timeouts, XDG config paths with `0600` permissions, `PRAGMA foreign_keys = ON` cascading deletes, 16 MB zip-bomb cap, and portable release builds (`MALAMA_NATIVE_ARCH=OFF`).
+- **Keyboard Shortcuts & Export:** `Ctrl+N` (New Chat), `Ctrl+Shift+P` (Session Parameters), `Ctrl+E` (Export Session to Markdown), `Esc` (Stop Generation).
+
+---
+
+## Roadmap
+
+- **v0.4.0 (Current):** Session parameter tuning, system prompts, full Markdown/character rendering, White → Orange → Green generation ring, dedicated chat canvas styling, sub-100 MB memory optimization, and security hardening.
+- **v0.5.0 (Next — Tools):** Local tool & function-calling support via Ollama tool schemas (filesystem search, shell/command sandboxing, web/API fetchers, structured tool-call UI cards).
+- **v0.6.0 (Planned — Agents):** Multi-step autonomous agent workflows, planning loops, tool-chaining, and persistent agent memory.
+
+---
 
 ### Multimodal Asset Ingestion (v0.2.7)
 
@@ -511,7 +523,7 @@ The workflow is defined in [`.github/workflows/ci_cd.yml`](.github/workflows/ci_
 
 #### Automated Release Deployment (`package-appimage`)
 
-- Runs when a version tag such as `v0.2.9` is pushed.
+- Runs when a version tag such as `v0.4.0` is pushed.
 - Compiles optimized release binaries.
 - Packages a standalone AppImage through `scripts/build_appimage.sh`.
 - Publishes `Malama-v*-x86_64.AppImage` to GitHub Releases.

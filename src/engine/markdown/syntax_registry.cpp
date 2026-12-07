@@ -11,29 +11,21 @@
 
 #include "engine/markdown/syntax_registry.hpp"
 
-#include <boost/algorithm/string.hpp>
+#include <algorithm>
 #include <boost/regex.hpp>
+#include <cctype>
+#include <unordered_map>
 
 namespace malama::engine::markdown {
-
-SyntaxRegistry::SyntaxRegistry() {
-    RegisterBuiltinGrammars();
-}
 
 auto SyntaxRegistry::LoadFromJson([[maybe_unused]] const std::string &filepath) -> bool {
     return false;
 }
 
-auto SyntaxRegistry::GetSyntaxFor(const std::string &lang_id) const noexcept
-    -> const LanguageSyntax * {
-    auto iter = m_language_map.find(lang_id);
-    if (iter != m_language_map.end()) {
-        return &(iter->second);
-    }
-    return nullptr;
-}
+namespace {
 
-void SyntaxRegistry::RegisterBuiltinGrammars() noexcept {
+[[nodiscard]] auto builtin_grammars() noexcept
+    -> const std::unordered_map<std::string, LanguageSyntax> & {
     static const std::unordered_map<std::string, LanguageSyntax> builtin_cache = []() {
         std::unordered_map<std::string, LanguageSyntax> cache;
 
@@ -197,8 +189,7 @@ void SyntaxRegistry::RegisterBuiltinGrammars() noexcept {
         LanguageSyntax lang_html;
         lang_html.m_name = "html";
 
-        // FIX: Properly initialize pat_html_comment pattern string
-        std::string pat_html_comment = R"(())";
+        std::string pat_html_comment = R"((<!--[\s\S]*?-->))";
         lang_html.m_rules.push_back(SyntaxRule{.m_pattern_string = pat_html_comment,
                                                .m_compiled_pattern = boost::regex(pat_html_comment),
                                                .m_replacement_format = "\x03$1\x04"});
@@ -424,8 +415,26 @@ void SyntaxRegistry::RegisterBuiltinGrammars() noexcept {
 
         return cache;
     }();
+    return builtin_cache;
+}
 
-    m_language_map = builtin_cache;
+}  // namespace
+
+auto SyntaxRegistry::GetSyntaxFor(std::string_view lang_id) noexcept -> const LanguageSyntax * {
+    if (lang_id.empty()) {
+        return nullptr;
+    }
+    std::string normalized(lang_id);
+    std::ranges::transform(normalized, normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+
+    const auto &grammars = builtin_grammars();
+    const auto iter = grammars.find(normalized);
+    if (iter != grammars.end()) {
+        return &(iter->second);
+    }
+    return nullptr;
 }
 
 }  // namespace malama::engine::markdown

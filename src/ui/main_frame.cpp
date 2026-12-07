@@ -1,30 +1,34 @@
 // /////////////////////////////////////////////////////////////////////////////
 // Name:        src/ui/main_frame.cpp
 // Purpose:     Implements top-level window controls and menu modal dialog loops
-// Author:      Wanjare S. <samuelwanjare@proton.me>
+// Author:      Wanjare S. <samuelwanjare@protonmail.com>
 // Created:     2026-06-15
 // Copyright:   (c) 2026 Magpiny. All rights reserved.
 // Licence:     GPL-3.0-or-later
 // /////////////////////////////////////////////////////////////////////////////
 
-#include "ui/main_frame.hpp"
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "ui/main_frame.hpp"
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
+#include <format>
 #include <new>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <wx/aboutdlg.h>
 #include <wx/bitmap.h>
+#include <wx/dirdlg.h>
 #include <wx/event.h>
 #include <wx/filename.h>
 #include <wx/hyperlink.h>
 #include <wx/icon.h>
 #include <wx/image.h>
+#include <wx/log.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/stdpaths.h>
@@ -41,68 +45,58 @@
 
 namespace {
 
-/// Resolves the malama.png icon across all deployment contexts:
-///   1. $APPDIR/usr/share/icons/...  (AppImage runtime)
-///   2. exe_dir/../share/icons/...   (FHS-compliant install)
-///   3. exe_dir/assets/malama.png    (CMake post-build copy / dev builds)
-///   4. /usr/share/icons/hicolor/256x256/apps/malama.png (system install)
-///   5. ./assets/malama.png          (CWD fallback for dev)
-[[nodiscard]] std::filesystem::path resolve_icon_path() noexcept {
+[[nodiscard]] auto resolve_icon_path() noexcept -> std::filesystem::path {
     namespace fs = std::filesystem;
     fs::path app_dir;
-    const char *appdir = std::getenv("APPDIR");
-    if (appdir != nullptr && appdir[0] != '\0') {
+    if (const char *appdir = std::getenv("APPDIR"); appdir != nullptr && appdir[0] != '\0') {
         app_dir = appdir;
     }
-
-    const std::string exe_str = wxStandardPaths::Get().GetExecutablePath().ToStdString();
+    const std::string exe_str = wxStandardPaths::Get().GetExecutablePath().ToStdString(wxConvUTF8);
     return malama::ui::detail::resolve_icon_path(app_dir, fs::path(exe_str), fs::path("/usr"),
-                                                  fs::path("."));
+                                                 fs::path("."));
 }
 
-[[nodiscard]] malama::common::SessionParameters to_common_params(
-    const malama::core::ModelParameters &params) noexcept {
-    return malama::common::SessionParameters{.m_temperature = params.m_temperature,
-                                             .m_top_p = params.m_top_p,
-                                             .m_top_k = static_cast<int>(params.m_top_k),
-                                             .m_repeat_penalty = params.m_repeat_penalty,
-                                             .m_num_ctx = params.m_num_ctx,
-                                             .m_system_prompt = params.m_system_prompt};
-}
-
-[[nodiscard]] malama::core::ModelParameters to_core_params(
-    const malama::common::SessionParameters &params) noexcept {
-    return malama::core::ModelParameters{.m_temperature = params.m_temperature,
-                                         .m_top_p = params.m_top_p,
-                                         .m_top_k = static_cast<std::int32_t>(params.m_top_k),
-                                         .m_repeat_penalty = params.m_repeat_penalty,
-                                         .m_num_ctx = params.m_num_ctx,
-                                         .m_system_prompt = params.m_system_prompt};
+[[nodiscard]] auto resolve_data_dir() noexcept -> std::filesystem::path {
+    namespace fs = std::filesystem;
+    if (const char *xdg_data = std::getenv("XDG_DATA_HOME");
+        xdg_data != nullptr && xdg_data[0] != '\0') {
+        return fs::path(xdg_data) / "malama";
+    }
+    if (const char *home_dir = std::getenv("HOME"); home_dir != nullptr && home_dir[0] != '\0') {
+        return fs::path(home_dir) / ".local" / "share" / "malama";
+    }
+    return fs::current_path() / ".malama_data";
 }
 
 }  // namespace
 
 namespace malama::ui {
-using std::filesystem::path;
 
 wxDEFINE_EVENT(EVT_MALAMA_TOKEN, wxThreadEvent);
+wxDEFINE_EVENT(EVT_MALAMA_STREAM_DONE, wxThreadEvent);
 wxDECLARE_EVENT(EVT_USER_PROMPT, wxCommandEvent);
 
-// Scoped menu identifier values matching linkage definitions
 inline constexpr int id_menu_preferences = 12001;
 inline constexpr int id_menu_session_params = 12002;
+inline constexpr int id_menu_new_chat = 12010;
+inline constexpr int id_menu_export_session = 12006;
+inline constexpr int id_menu_zoom_in = 12007;
+inline constexpr int id_menu_zoom_out = 12008;
+inline constexpr int id_menu_zoom_reset = 12009;
 inline constexpr int id_menu_exit = 12003;
 inline constexpr int id_menu_about = 12004;
 inline constexpr int id_menu_licence = 12005;
-inline constexpr std::size_t MAX_SESSION_TITLE_LENGTH = 25;
-
-static int s_token_count = 0;
-static std::chrono::steady_clock::time_point s_start_time;
+inline constexpr std::size_t MAX_SESSION_TITLE_LENGTH = 25UZ;
 
 static void apply_styles_recursively(wxWindow *window_ptr, const wxColour &bg_color,
                                      const wxColour &surface_color, const wxColour &fg_color,
                                      const wxFont &font) noexcept {
     if (window_ptr == nullptr) {
+        return;
+    }
+
+    // wxHtmlWindow manages its own canvas colors & fonts via SetStandardFonts + HTML
+    if (window_ptr->IsKindOf(wxCLASSINFO(wxHtmlWindow))) {
         return;
     }
 
@@ -123,18 +117,20 @@ static void apply_styles_recursively(wxWindow *window_ptr, const wxColour &bg_co
 }
 
 MainFrame::MainFrame(const wxString &title, const wxPoint &pos, const wxSize &size,
-                     std::function<void(const std::string &)> on_prompt_submit)
+                     std::function<void(const std::string &)> on_prompt_submit,
+                     std::function<void()> on_cancel_generation)
     : wxFrame(nullptr, wxID_ANY, title, pos, size),
-      m_on_prompt_submit_callback(std::move(on_prompt_submit)) {
-    const char *home_dir = std::getenv("HOME");
-    path app_data_dir = (home_dir != nullptr)
-                            ? std::filesystem::path(home_dir) / ".local" / "share" / "malama"
-                            : std::filesystem::path("/tmp/malama");
+      m_on_prompt_submit_callback(std::move(on_prompt_submit)),
+      m_on_cancel_generation_callback(std::move(on_cancel_generation)) {
+    const std::filesystem::path app_data_dir = resolve_data_dir();
 
     std::error_code session_dir_error;
     std::filesystem::create_directories(app_data_dir / "sessions", session_dir_error);
     if (session_dir_error) {
         spdlog::error("Failed to create sessions dir: {}", session_dir_error.message());
+    } else {
+        std::filesystem::permissions(app_data_dir, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, session_dir_error);
     }
 
     m_history_manager_ptr =
@@ -147,6 +143,7 @@ MainFrame::MainFrame(const wxString &title, const wxPoint &pos, const wxSize &si
     load_application_icon();
     apply_appearance_settings();
     LoadMostRecentSessionOnStartup();
+    update_window_title();
 }
 
 void MainFrame::load_application_icon() noexcept {
@@ -170,55 +167,90 @@ void MainFrame::load_application_icon() noexcept {
     }
 }
 
-auto MainFrame::AppendUserMessage(std::string_view message) noexcept -> void {
+void MainFrame::BeginGenerationUI() noexcept {
+    m_is_generating = true;
     if (m_chat_panel_ptr != nullptr) {
-        m_chat_panel_ptr->append_user_message(message);
         m_chat_panel_ptr->start_spinner();
     }
-    s_token_count = 0;
-    s_start_time = std::chrono::steady_clock::now();
+    if (m_sidebar_panel_ptr != nullptr) {
+        m_sidebar_panel_ptr->set_generation_preparing();
+    }
+    m_stream_token_count = 0UZ;
+    m_first_token_seen = false;
+    m_last_metrics_update = std::chrono::steady_clock::now();
 }
 
-auto MainFrame::AppendToken(std::string_view token_segment) noexcept -> void {
+void MainFrame::AppendToken(std::string_view token_segment) noexcept {
+    if (token_segment.empty()) {
+        return;
+    }
+
     if (m_chat_panel_ptr != nullptr) {
         m_chat_panel_ptr->append_token(token_segment);
     }
 
-    s_token_count++;
-    auto now = std::chrono::steady_clock::now();
-    std::chrono::duration<double> duration = now - s_start_time;
-    double tps = 0.0;
-    if (duration.count() > 0.0) {
-        tps = static_cast<double>(s_token_count) / duration.count();
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_first_token_seen) {
+        m_first_token_seen = true;
+        m_first_token_time = now;
     }
+    ++m_stream_token_count;
 
-    double denominator = 200.0;
-    double exponent = -static_cast<double>(s_token_count) / denominator;
-    double progress = 100.0 * (1.0 - std::exp(exponent));
-    int percentage = std::min(99, static_cast<int>(progress));
-
-    if (m_sidebar_panel_ptr != nullptr) {
-        m_sidebar_panel_ptr->update_metrics(tps, percentage);
+    // Update sidebar telemetry at ~10 Hz to avoid unnecessary GTK label relayouts
+    if (m_sidebar_panel_ptr != nullptr &&
+        (now - m_last_metrics_update >= std::chrono::milliseconds(100) ||
+         m_stream_token_count == 1UZ)) {
+        m_last_metrics_update = now;
+        const std::chrono::duration<double> elapsed = now - m_first_token_time;
+        const double tps = (elapsed.count() > 0.05)
+                               ? (static_cast<double>(m_stream_token_count) / elapsed.count())
+                               : 0.0;
+        m_sidebar_panel_ptr->update_live_metrics(tps, m_stream_token_count);
     }
 }
 
-void MainFrame::FinalizeAssistantResponse() noexcept {
+void MainFrame::FinalizeAssistantResponse(const common::StreamStats &stats) noexcept {
+    m_is_generating = false;
     if (m_chat_panel_ptr != nullptr) {
         m_chat_panel_ptr->stop_spinner();
     }
-    if (m_sidebar_panel_ptr != nullptr) {
-        m_sidebar_panel_ptr->update_metrics(0.0, 100);
+
+    if (stats.m_has_error) {
+        if (m_chat_panel_ptr != nullptr) {
+            m_chat_panel_ptr->show_error(stats.m_error_message);
+        }
+        if (m_sidebar_panel_ptr != nullptr) {
+            m_sidebar_panel_ptr->set_generation_error();
+        }
+    } else if (m_sidebar_panel_ptr != nullptr) {
+        // Prefer Ollama's exact ground-truth eval_count / eval_duration when present
+        std::uint64_t final_tokens = stats.m_eval_count;
+        double final_tps = 0.0;
+
+        if (stats.m_eval_count > 0ULL && stats.m_eval_duration_ns > 0ULL) {
+            const double eval_seconds = static_cast<double>(stats.m_eval_duration_ns) / 1e9;
+            final_tps = static_cast<double>(stats.m_eval_count) / eval_seconds;
+        } else {
+            final_tokens = static_cast<std::uint64_t>(m_stream_token_count);
+            if (m_first_token_seen) {
+                const std::chrono::duration<double> elapsed =
+                    std::chrono::steady_clock::now() - m_first_token_time;
+                if (elapsed.count() > 0.0) {
+                    final_tps = static_cast<double>(m_stream_token_count) / elapsed.count();
+                }
+            }
+        }
+        m_sidebar_panel_ptr->update_final_metrics(final_tps, final_tokens, stats.m_was_cancelled);
     }
 
     if (m_chat_panel_ptr == nullptr || m_history_manager_ptr == nullptr) {
         return;
     }
-    if (m_current_session_id.empty()) {
-        return;
-    }
 
-    std::string response_text = m_chat_panel_ptr->get_active_response_stream();
-    if (response_text.empty()) {
+    const std::string response_text = m_chat_panel_ptr->get_active_response_stream();
+    m_chat_panel_ptr->finalize_assistant_response();
+
+    if (m_current_session_id.empty() || response_text.empty()) {
         return;
     }
 
@@ -259,7 +291,7 @@ void MainFrame::LoadMostRecentSessionOnStartup() noexcept {
     auto active_session = m_history_manager_ptr->LoadSession(m_current_session_id);
 
     if (active_session.has_value() && m_chat_panel_ptr != nullptr) {
-        m_current_session_params = to_common_params(active_session->m_metadata.m_parameters);
+        m_current_session_params = active_session->m_metadata.m_parameters;
         m_chat_panel_ptr->load_history(active_session.value());
 
         if (m_sidebar_panel_ptr != nullptr) {
@@ -280,22 +312,38 @@ void MainFrame::setup_menu_bar() noexcept {
         delete menu_bar_ptr;
         return;
     }
-
     file_menu_ptr->Append(id_menu_preferences, "Global Settings...\tCtrl+,",
-                          "Configure application settings");
+                          "Configure engine, appearance, and chat canvas settings");
     file_menu_ptr->AppendSeparator();
-    file_menu_ptr->Append(id_menu_exit, "Exit\tAlt-X", "Terminate application framework");
+    file_menu_ptr->Append(id_menu_exit, "Exit\tAlt-X", "Terminate application");
     menu_bar_ptr->Append(file_menu_ptr, "&File");
 
-    // 2. Session Menu (Parameters & System Prompt overrides)
+    // 2. Session Menu
     auto *session_menu_ptr = new (std::nothrow) wxMenu();
     if (session_menu_ptr != nullptr) {
+        session_menu_ptr->Append(id_menu_new_chat, "New Chat\tCtrl+N",
+                                 "Start a fresh conversation thread");
         session_menu_ptr->Append(id_menu_session_params, "Session Parameters...\tCtrl+Shift+P",
                                  "Tune temperature, context size (num_ctx), and system prompt");
+        session_menu_ptr->AppendSeparator();
+        session_menu_ptr->Append(id_menu_export_session, "Export Session...\tCtrl+E",
+                                 "Export current conversation to Markdown");
         menu_bar_ptr->Append(session_menu_ptr, "&Session");
     }
 
-    // 3. Help Menu
+    // 3. View Menu (Chat text zoom controls)
+    auto *view_menu_ptr = new (std::nothrow) wxMenu();
+    if (view_menu_ptr != nullptr) {
+        view_menu_ptr->Append(id_menu_zoom_in, "Increase Chat Text Size\tCtrl++",
+                              "Increase chat area font size");
+        view_menu_ptr->Append(id_menu_zoom_out, "Decrease Chat Text Size\tCtrl+-",
+                              "Decrease chat area font size");
+        view_menu_ptr->Append(id_menu_zoom_reset, "Reset Chat Text Size\tCtrl+0",
+                              "Reset chat area font size to default");
+        menu_bar_ptr->Append(view_menu_ptr, "&View");
+    }
+
+    // 4. Help Menu
     auto *help_menu_ptr = new (std::nothrow) wxMenu();
     if (help_menu_ptr == nullptr) {
         delete menu_bar_ptr;
@@ -311,7 +359,6 @@ void MainFrame::setup_menu_bar() noexcept {
 void MainFrame::setup_workspace_layout() noexcept {
     auto *splitter = new (std::nothrow) wxSplitterWindow(this, wxID_ANY, wxDefaultPosition,
                                                          wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3D);
-
     m_splitter_window_ptr = splitter;
     if (m_splitter_window_ptr == nullptr) {
         return;
@@ -340,30 +387,67 @@ void MainFrame::setup_workspace_layout() noexcept {
 
 void MainFrame::bind_action_events() noexcept {
     Bind(wxEVT_MENU, &MainFrame::on_preferences_action, this, id_menu_preferences);
+    Bind(wxEVT_MENU, &MainFrame::on_new_chat_action, this, id_menu_new_chat);
     Bind(wxEVT_MENU, &MainFrame::on_session_params_action, this, id_menu_session_params);
+    Bind(wxEVT_MENU, &MainFrame::on_export_session_action, this, id_menu_export_session);
+    Bind(wxEVT_MENU, &MainFrame::on_zoom_in_action, this, id_menu_zoom_in);
+    Bind(wxEVT_MENU, &MainFrame::on_zoom_out_action, this, id_menu_zoom_out);
+    Bind(wxEVT_MENU, &MainFrame::on_zoom_reset_action, this, id_menu_zoom_reset);
     Bind(wxEVT_MENU, &MainFrame::on_exit_action, this, id_menu_exit);
     Bind(wxEVT_MENU, &MainFrame::on_about_action, this, id_menu_about);
     Bind(wxEVT_MENU, &MainFrame::on_licence_action, this, id_menu_licence);
+    Bind(wxEVT_CHAR_HOOK, &MainFrame::on_char_hook, this);
     Bind(EVT_USER_PROMPT, &MainFrame::on_user_prompt_submitted, this);
     Bind(EVT_LOAD_SESSION, &MainFrame::on_load_session, this);
     Bind(EVT_NEW_CHAT_REQUESTED, &MainFrame::on_new_chat_action, this);
 
     Bind(EVT_CANCEL_GENERATION, [this](wxCommandEvent &WXUNUSED(event)) {
-        spdlog::warn("Asynchronous LLM computation stream terminated by the user.");
+        spdlog::warn("User requested cancellation of active LLM generation.");
+        m_is_generating = false;
+        if (m_on_cancel_generation_callback) {
+            m_on_cancel_generation_callback();
+        }
         if (m_sidebar_panel_ptr != nullptr) {
             m_sidebar_panel_ptr->clear_metrics();
         }
     });
 }
 
+void MainFrame::on_char_hook(wxKeyEvent &event) noexcept {
+    if (event.GetKeyCode() == WXK_ESCAPE && m_is_generating) {
+        m_is_generating = false;
+        if (m_chat_panel_ptr != nullptr) {
+            m_chat_panel_ptr->stop_spinner();
+        }
+        if (m_on_cancel_generation_callback) {
+            m_on_cancel_generation_callback();
+        }
+        return;
+    }
+    event.Skip();
+}
+
+void MainFrame::update_window_title() noexcept {
+    const auto cfg = config::ConfigManager::get_instance().get_config();
+    const std::string sys_badge =
+        m_current_session_params.m_system_prompt.empty() ? "" : " · System Prompt";
+    const std::string title = std::format(
+        "Malama v{} — {}  [T={:.2f} · ctx={}{}]", constants::app_version,
+        cfg.m_engine.m_active_model, m_current_session_params.m_temperature,
+        m_current_session_params.m_num_ctx, sys_badge);
+    SetTitle(wxString::FromUTF8(title));
+}
+
 void MainFrame::on_load_session(wxCommandEvent &event) noexcept {
-    m_current_session_id = event.GetString().ToStdString();
+    m_current_session_id = event.GetString().ToStdString(wxConvUTF8);
 
     if (m_history_manager_ptr && (m_chat_panel_ptr != nullptr)) {
         auto session_opt = m_history_manager_ptr->LoadSession(m_current_session_id);
         if (session_opt.has_value()) {
-            m_current_session_params = to_common_params(session_opt->m_metadata.m_parameters);
+            m_current_session_params = session_opt->m_metadata.m_parameters;
             m_chat_panel_ptr->load_history(session_opt.value());
+            m_chat_panel_ptr->focus_prompt_input();
+            update_window_title();
         }
     }
 }
@@ -372,14 +456,14 @@ void MainFrame::apply_appearance_settings() noexcept {
     const auto app_config = config::ConfigManager::get_instance().get_config();
     const auto &visual_props = app_config.m_appearance;
 
-    wxColour sidebar_bg_color(wxString::FromUTF8(visual_props.m_sidebar_bg));
-    wxColour sidebar_text_color(wxString::FromUTF8(visual_props.m_sidebar_text));
-    wxColour main_bg_color(wxString::FromUTF8(visual_props.m_bg_color));
-    wxColour surface_color(wxString::FromUTF8(visual_props.m_surface_color));
-    wxColour main_text_color(wxString::FromUTF8(visual_props.m_text_primary));
+    const wxColour sidebar_bg_color(wxString::FromUTF8(visual_props.m_sidebar_bg));
+    const wxColour sidebar_text_color(wxString::FromUTF8(visual_props.m_sidebar_text));
+    const wxColour main_bg_color(wxString::FromUTF8(visual_props.m_bg_color));
+    const wxColour surface_color(wxString::FromUTF8(visual_props.m_surface_color));
+    const wxColour main_text_color(wxString::FromUTF8(visual_props.m_text_primary));
 
-    wxFont system_ui_font(wxFontInfo(visual_props.m_font_size)
-                              .FaceName(wxString::FromUTF8(visual_props.m_font_family)));
+    const wxFont system_ui_font(wxFontInfo(visual_props.m_font_size)
+                                    .FaceName(wxString::FromUTF8(visual_props.m_font_family)));
 
     if (m_sidebar_panel_ptr != nullptr) {
         apply_styles_recursively(m_sidebar_panel_ptr, sidebar_bg_color, surface_color,
@@ -389,6 +473,8 @@ void MainFrame::apply_appearance_settings() noexcept {
     if (m_chat_panel_ptr != nullptr) {
         apply_styles_recursively(m_chat_panel_ptr, main_bg_color, surface_color, main_text_color,
                                  system_ui_font);
+        // Immediately update wxHtmlWindow canvas background, text color, font family & font size
+        m_chat_panel_ptr->apply_appearance_settings();
     }
 
     this->Refresh();
@@ -398,32 +484,54 @@ void MainFrame::on_preferences_action(wxCommandEvent &WXUNUSED(event)) noexcept 
     SettingsDialog dialog(this);
     if (dialog.ShowModal() == wxID_OK) {
         apply_appearance_settings();
+        update_window_title();
+    }
+}
+
+void MainFrame::on_zoom_in_action(wxCommandEvent &WXUNUSED(event)) noexcept {
+    if (m_chat_panel_ptr != nullptr) {
+        m_chat_panel_ptr->adjust_chat_font_size(1);
+    }
+}
+
+void MainFrame::on_zoom_out_action(wxCommandEvent &WXUNUSED(event)) noexcept {
+    if (m_chat_panel_ptr != nullptr) {
+        m_chat_panel_ptr->adjust_chat_font_size(-1);
+    }
+}
+
+void MainFrame::on_zoom_reset_action(wxCommandEvent &WXUNUSED(event)) noexcept {
+    if (m_chat_panel_ptr != nullptr) {
+        m_chat_panel_ptr->adjust_chat_font_size(0);
     }
 }
 
 void MainFrame::on_session_params_action(wxCommandEvent &WXUNUSED(event)) noexcept {
     if (m_chat_panel_ptr != nullptr) {
         const auto &active_session = m_chat_panel_ptr->get_active_session();
-        m_current_session_params = to_common_params(active_session.m_metadata.m_parameters);
+        m_current_session_params = active_session.m_metadata.m_parameters;
     }
 
     SessionParamsDialog dialog(this, m_current_session_params);
     if (dialog.ShowModal() == wxID_OK) {
         m_current_session_params = dialog.GetParameters();
 
-        // 1. Update live ChatPanel in-memory session parameters
         if (m_chat_panel_ptr != nullptr) {
             m_chat_panel_ptr->set_session_parameters(m_current_session_params);
         }
 
-        // 2. Persist updated parameters to SQLite database via core::ModelParameters conversion
         if (m_history_manager_ptr != nullptr && !m_current_session_id.empty()) {
-            m_history_manager_ptr->UpdateSessionParameters(
-                m_current_session_id, to_core_params(m_current_session_params));
+            m_history_manager_ptr->UpdateSessionParameters(m_current_session_id,
+                                                           m_current_session_params);
         }
 
-        spdlog::info("Updated thread session parameters: temperature={:.2f}, num_ctx={}",
-                     m_current_session_params.m_temperature, m_current_session_params.m_num_ctx);
+        spdlog::info(
+            "Updated session parameters: temp={:.2f}, top_p={:.2f}, top_k={}, "
+            "repeat_penalty={:.2f}, num_ctx={}, system_prompt_len={}",
+            m_current_session_params.m_temperature, m_current_session_params.m_top_p,
+            m_current_session_params.m_top_k, m_current_session_params.m_repeat_penalty,
+            m_current_session_params.m_num_ctx, m_current_session_params.m_system_prompt.size());
+        update_window_title();
     }
 }
 
@@ -434,7 +542,8 @@ void MainFrame::on_exit_action(wxCommandEvent &WXUNUSED(event)) noexcept {
 void MainFrame::on_about_action(wxCommandEvent &WXUNUSED(event)) noexcept {
     wxAboutDialogInfo info;
     info.SetName(_("Malama"));
-    info.SetVersion(_("0.3.3"));
+    info.SetVersion(
+        wxString::FromUTF8(constants::app_version.data(), constants::app_version.size()));
     info.SetDescription(
         wxT("Native Linux chat client for local LLMs — no cloud, no browser, no compromise."));
     info.SetCopyright(wxT("Copyright (C) 2026"));
@@ -458,7 +567,7 @@ enum class LicenceDialogError : std::uint8_t {
     display_failure,
 };
 
-[[nodiscard]] constexpr std::string_view to_string(LicenceDialogError err) noexcept {
+[[nodiscard]] constexpr auto to_string(LicenceDialogError err) noexcept -> std::string_view {
     switch (err) {
         case LicenceDialogError::allocation_failure:
             return "Not enough memory to open dialog.";
@@ -468,8 +577,8 @@ enum class LicenceDialogError : std::uint8_t {
     return "Unknown error.";
 }
 
-[[nodiscard]] std::expected<void, LicenceDialogError> show_licence_dialog(
-    wxWindow *parent) noexcept {
+[[nodiscard]] auto show_licence_dialog(wxWindow *parent) noexcept
+    -> std::expected<void, LicenceDialogError> {
     static constexpr int dialog_width = 400;
     static constexpr int dialog_height = 320;
     static constexpr int content_padding = 15;
@@ -484,9 +593,6 @@ enum class LicenceDialogError : std::uint8_t {
 
         auto *header =
             new wxStaticText(&dlg, wxID_ANY, _("GNU General Public License v3.0 or later"));
-        if (header == nullptr) {
-            return std::unexpected(LicenceDialogError::allocation_failure);
-        }
         header->SetFont(header->GetFont().Bold());
         header->Wrap(wrap_width);
         sizer->Add(header, 0, wxEXPAND | wxALL, content_padding);
@@ -496,24 +602,15 @@ enum class LicenceDialogError : std::uint8_t {
               "all derivative works remain open source under the same license "
               "terms.\n\nNo warranty is provided.");
         auto *body_text = new wxStaticText(&dlg, wxID_ANY, body);
-        if (body_text == nullptr) {
-            return std::unexpected(LicenceDialogError::allocation_failure);
-        }
         body_text->Wrap(wrap_width);
         sizer->Add(body_text, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, content_padding);
 
         auto *link = new wxHyperlinkCtrl(&dlg, wxID_ANY, _("View full license text (gnu.org)"),
                                          _("https://www.gnu.org/licenses/gpl-3.0.html"));
-        if (link == nullptr) {
-            return std::unexpected(LicenceDialogError::allocation_failure);
-        }
         sizer->Add(link, 0, wxALIGN_CENTER | wxBOTTOM, content_padding);
 
         auto btn_sizer = std::make_unique<wxStdDialogButtonSizer>();
         auto *close_btn = new wxButton(&dlg, wxID_OK, _("Close"));
-        if (close_btn == nullptr) {
-            return std::unexpected(LicenceDialogError::allocation_failure);
-        }
         btn_sizer->AddButton(close_btn);
         btn_sizer->Realize();
         sizer->Add(btn_sizer.release(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, button_padding);
@@ -539,18 +636,19 @@ void MainFrame::on_user_prompt_submitted(wxCommandEvent &event) noexcept {
         return;
     }
 
-    std::string prompt_text = event.GetString().ToStdString(wxConvUTF8);
+    const std::string prompt_text = event.GetString().ToStdString(wxConvUTF8);
     if (prompt_text.empty()) {
         return;
     }
 
     if (m_current_session_id.empty()) {
-        std::string default_title = prompt_text.length() > MAX_SESSION_TITLE_LENGTH
-                                        ? prompt_text.substr(0, MAX_SESSION_TITLE_LENGTH) + "..."
-                                        : prompt_text;
+        const std::string default_title = prompt_text.length() > MAX_SESSION_TITLE_LENGTH
+                                              ? prompt_text.substr(0UZ, MAX_SESSION_TITLE_LENGTH) +
+                                                    "..."
+                                              : prompt_text;
 
-        auto new_session = m_history_manager_ptr->CreateSession(
-            default_title, to_core_params(m_current_session_params));
+        const auto new_session =
+            m_history_manager_ptr->CreateSession(default_title, m_current_session_params);
         m_current_session_id = new_session.m_session_id;
 
         if (m_chat_panel_ptr != nullptr) {
@@ -579,11 +677,23 @@ void MainFrame::on_user_prompt_submitted(wxCommandEvent &event) noexcept {
 }
 
 void MainFrame::on_new_chat_action(wxCommandEvent &WXUNUSED(event)) noexcept {
+    // Preserve custom parameters if the user tuned them before sending their first message
+    const bool was_empty_thread = m_current_session_id.empty();
     m_current_session_id.clear();
-    m_current_session_params = common::SessionParameters{};
-    if (m_chat_panel_ptr != nullptr) {
-        m_chat_panel_ptr->load_history(core::ChatSession{});
+    if (!was_empty_thread) {
+        m_current_session_params = common::SessionParameters{};
     }
+
+    if (m_chat_panel_ptr != nullptr) {
+        core::ChatSession fresh_session{};
+        fresh_session.m_metadata.m_parameters = m_current_session_params;
+        m_chat_panel_ptr->load_history(fresh_session);
+        m_chat_panel_ptr->focus_prompt_input();
+    }
+    if (m_sidebar_panel_ptr != nullptr) {
+        m_sidebar_panel_ptr->clear_metrics();
+    }
+    update_window_title();
 }
 
 auto MainFrame::GetActiveSessionMessages() const noexcept -> std::vector<core::Message> {
@@ -593,7 +703,7 @@ auto MainFrame::GetActiveSessionMessages() const noexcept -> std::vector<core::M
     return m_chat_panel_ptr->get_active_session().m_messages;
 }
 
-void MainFrame::on_export_session_action(wxCommandEvent &WXUNUSED(event)) {
+void MainFrame::on_export_session_action(wxCommandEvent &WXUNUSED(event)) noexcept {
     if (m_chat_panel_ptr == nullptr) {
         return;
     }
@@ -606,14 +716,15 @@ void MainFrame::on_export_session_action(wxCommandEvent &WXUNUSED(event)) {
         return;
     }
 
-    std::filesystem::path target_dir = dir_dialog.GetPath().ToStdString();
+    const std::filesystem::path target_dir = dir_dialog.GetPath().ToStdString(wxConvUTF8);
 
     malama::engine::export_sys::ExportEngine engine;
-    auto result = engine.export_session(active_session, target_dir,
-                                        malama::engine::export_sys::ExportFormat::Markdown);
+    const auto result = engine.export_session(active_session, target_dir,
+                                              malama::engine::export_sys::ExportFormat::Markdown);
 
     if (result.has_value()) {
-        wxLogMessage(_("Successfully exported thread to: %s"), result.value().string().c_str());
+        wxLogMessage(_("Successfully exported thread to: %s"),
+                     wxString::FromUTF8(result.value().string()));
     } else {
         wxLogError(_("Export failed with error code: %d"), static_cast<int>(result.error()));
     }

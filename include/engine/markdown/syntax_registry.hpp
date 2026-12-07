@@ -1,6 +1,6 @@
 // /////////////////////////////////////////////////////////////////////////////
 // Name:        include/engine/markdown/syntax_registry.hpp
-// Purpose:     Pluggable, JSON-ready grammar definitions for syntax highlighting
+// Purpose:     Pluggable, zero-copy grammar definitions for syntax highlighting
 // Author:      Wanjare S. <samuewanjare@protonmail.com>
 // Created:     2026-06-12
 // Copyright:   (c) 2026 Magpiny. All rights reserved.
@@ -13,7 +13,7 @@
 
 #include <boost/regex.hpp>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <vector>
 
 namespace malama::engine::markdown {
@@ -31,21 +31,16 @@ struct LanguageSyntax final {
     std::vector<SyntaxRule> m_rules;
 };
 
-// The centralized grammar manager
+// Zero-copy centralized grammar manager backed by a process-wide static registry
 class SyntaxRegistry final {
    public:
-    SyntaxRegistry();
+    SyntaxRegistry() = default;
     ~SyntaxRegistry() = default;
 
     static auto LoadFromJson(const std::string &filepath) -> bool;
 
-    [[nodiscard]] auto GetSyntaxFor(const std::string &lang_id) const noexcept
+    [[nodiscard]] static auto GetSyntaxFor(std::string_view lang_id) noexcept
         -> const LanguageSyntax *;
-
-   private:
-    void RegisterBuiltinGrammars() noexcept;
-
-    std::unordered_map<std::string, LanguageSyntax> m_language_map;
 };
 
 }  // namespace malama::engine::markdown

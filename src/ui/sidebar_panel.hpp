@@ -17,6 +17,7 @@
 #include <wx/wx.h>
 
 #include "core/models.hpp"
+#include "ui/generation_ring.hpp"
 
 namespace malama::engine::storage {
 class HistoryManager;
@@ -41,7 +42,11 @@ class SidebarPanel final : public wxPanel {
     void populate_sidebar() noexcept;
     void select_session_by_id(const std::string &target_id) noexcept;
 
-    void update_metrics(double tokens_per_second, int percentage) noexcept;
+    void set_generation_preparing() noexcept;
+    void update_live_metrics(double tokens_per_second, std::size_t token_count) noexcept;
+    void update_final_metrics(double tokens_per_second, std::uint64_t token_count,
+                              bool was_cancelled) noexcept;
+    void set_generation_error() noexcept;
     void clear_metrics() noexcept;
 
    private:
@@ -57,6 +62,7 @@ class SidebarPanel final : public wxPanel {
 
     wxButton *m_new_chat_btn_ptr{nullptr};
     wxListBox *m_history_list_ptr{nullptr};
+    GenerationRing *m_generation_ring_ptr{nullptr};
     wxStaticText *m_metrics_text_ptr{nullptr};
     engine::storage::HistoryManager *m_history_manager_ptr{nullptr};
 

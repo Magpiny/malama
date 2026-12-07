@@ -10,7 +10,9 @@
 #pragma once
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdint>
 #include <glaze/glaze.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,11 +22,12 @@ namespace malama::network {
 
 /**
  * @brief Represents an individual message turn inside an Ollama chat payload.
+ *        m_images is optional so "images" is omitted from JSON unless images are attached.
  */
 struct ChatMessagePayload final {
     std::string m_role{};
     std::string m_content{};
-    std::vector<std::string> m_images{};
+    std::optional<std::vector<std::string>> m_images{};
 
     struct glaze {
         using Type = ChatMessagePayload;

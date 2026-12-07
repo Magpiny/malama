@@ -24,6 +24,7 @@
 #include <wx/textdlg.h>
 
 #include "common/constants.hpp"
+#include "config/config_manager.hpp"
 #include "engine/storage/history_manager.hpp"
 
 namespace malama::ui {
@@ -86,8 +87,14 @@ void SidebarPanel::setup_layout() noexcept {
     }
     m_history_list_ptr->SetBackgroundColour(wxColour(std::string(constants::sidebar_bg_color)));
 
+    auto *metrics_row_sizer = new (std::nothrow) wxBoxSizer(wxHORIZONTAL);
+    m_generation_ring_ptr = new (std::nothrow) GenerationRing(this);
     m_metrics_text_ptr = new (std::nothrow) wxStaticText(this, wxID_ANY, "");
-    if (m_metrics_text_ptr == nullptr) {
+    if (metrics_row_sizer == nullptr || m_generation_ring_ptr == nullptr ||
+        m_metrics_text_ptr == nullptr) {
+        delete metrics_row_sizer;
+        delete m_generation_ring_ptr;
+        delete m_metrics_text_ptr;
         delete m_history_list_ptr;
         delete m_new_chat_btn_ptr;
         delete header_ptr;
@@ -95,6 +102,9 @@ void SidebarPanel::setup_layout() noexcept {
         return;
     }
     m_metrics_text_ptr->SetForegroundColour(wxColour(std::string(constants::body_text_color)));
+    metrics_row_sizer->Add(m_generation_ring_ptr, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT,
+                           constants::default_margin_padding);
+    metrics_row_sizer->Add(m_metrics_text_ptr, 1, wxALIGN_CENTER_VERTICAL);
 
     sizer_ptr->Add(header_ptr, constants::layout_proportion_fixed, wxALL | wxEXPAND,
                    constants::default_margin_padding);
@@ -102,7 +112,7 @@ void SidebarPanel::setup_layout() noexcept {
                    wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, constants::default_margin_padding);
     sizer_ptr->Add(m_history_list_ptr, constants::layout_proportion_stretch,
                    wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, constants::default_margin_padding);
-    sizer_ptr->Add(m_metrics_text_ptr, constants::layout_proportion_fixed, wxALL | wxEXPAND,
+    sizer_ptr->Add(metrics_row_sizer, constants::layout_proportion_fixed, wxALL | wxEXPAND,
                    constants::default_margin_padding);
 
     SetSizer(sizer_ptr);
@@ -140,16 +150,61 @@ void SidebarPanel::on_history_mouse_motion(wxMouseEvent &mouse_event) noexcept {
     mouse_event.Skip();
 }
 
-void SidebarPanel::update_metrics(double tokens_per_second, int percentage) noexcept {
+void SidebarPanel::set_generation_preparing() noexcept {
+    if (m_generation_ring_ptr != nullptr) {
+        m_generation_ring_ptr->set_state(GenerationRingState::Preparing, 0UZ);
+    }
+    if (m_metrics_text_ptr != nullptr) {
+        m_metrics_text_ptr->SetLabel(wxString::FromUTF8("Thinking..."));
+    }
+    Layout();
+}
+
+void SidebarPanel::update_live_metrics(double tokens_per_second,
+                                       std::size_t token_count) noexcept {
+    if (m_generation_ring_ptr != nullptr) {
+        m_generation_ring_ptr->set_state(GenerationRingState::Generating, token_count);
+    }
     if (m_metrics_text_ptr == nullptr) {
         return;
     }
-    auto metrics_str = std::format("{:.1f} t/s  •  {}% complete", tokens_per_second, percentage);
+    const auto metrics_str =
+        std::format("{:.1f} t/s  •  {} tokens", tokens_per_second, token_count);
     m_metrics_text_ptr->SetLabel(wxString::FromUTF8(metrics_str));
     Layout();
 }
 
+void SidebarPanel::update_final_metrics(double tokens_per_second, std::uint64_t token_count,
+                                        bool was_cancelled) noexcept {
+    if (m_generation_ring_ptr != nullptr) {
+        m_generation_ring_ptr->set_state(
+            was_cancelled ? GenerationRingState::Cancelled : GenerationRingState::Complete,
+            static_cast<std::size_t>(token_count));
+    }
+    if (m_metrics_text_ptr == nullptr) {
+        return;
+    }
+    const std::string status = was_cancelled ? "Stopped" : "Done";
+    const auto metrics_str =
+        std::format("{:.1f} t/s  •  {} tokens  •  {}", tokens_per_second, token_count, status);
+    m_metrics_text_ptr->SetLabel(wxString::FromUTF8(metrics_str));
+    Layout();
+}
+
+void SidebarPanel::set_generation_error() noexcept {
+    if (m_generation_ring_ptr != nullptr) {
+        m_generation_ring_ptr->set_state(GenerationRingState::Error, 0UZ);
+    }
+    if (m_metrics_text_ptr != nullptr) {
+        m_metrics_text_ptr->SetLabel(wxString::FromUTF8("Error"));
+    }
+    Layout();
+}
+
 void SidebarPanel::clear_metrics() noexcept {
+    if (m_generation_ring_ptr != nullptr) {
+        m_generation_ring_ptr->set_state(GenerationRingState::Idle, 0UZ);
+    }
     if (m_metrics_text_ptr == nullptr) {
         return;
     }
@@ -165,8 +220,10 @@ void SidebarPanel::populate_sidebar() noexcept {
     m_history_list_ptr->Clear();
     m_active_metadata.clear();
 
-    m_history_list_ptr->SetBackgroundColour(wxColour(std::string(constants::sidebar_bg_color)));
-    m_history_list_ptr->SetForegroundColour(wxColour(std::string(constants::chatinput_text_color)));
+    const auto appearance = config::ConfigManager::get_instance().get_config().m_appearance;
+    m_history_list_ptr->SetBackgroundColour(wxColour(wxString::FromUTF8(appearance.m_sidebar_bg)));
+    m_history_list_ptr->SetForegroundColour(
+        wxColour(wxString::FromUTF8(appearance.m_sidebar_text)));
 
     m_active_metadata = m_history_manager_ptr->LoadAllMetadata();
 
@@ -235,9 +292,12 @@ void SidebarPanel::on_context_menu(wxContextMenuEvent &WXUNUSED(event)) noexcept
         return;
     }
 
-    int selection_index = m_history_list_ptr->GetSelection();
+    const int selection_index = m_history_list_ptr->GetSelection();
+    if (selection_index == wxNOT_FOUND || selection_index < 0) {
+        return;
+    }
     const auto index_cast = static_cast<std::size_t>(selection_index);
-    if (selection_index == wxNOT_FOUND) {
+    if (index_cast >= m_active_metadata.size()) {
         return;
     }
 
