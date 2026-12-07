@@ -35,6 +35,7 @@ class wxBoxSizer;
 namespace malama::ui {
 
 class FluentComposerPanel;
+class FluentSendButton;
 
 wxDECLARE_EXPORTED_EVENT(WXDLLIMPEXP_CORE, EVT_USER_PROMPT, wxCommandEvent);
 wxDECLARE_EXPORTED_EVENT(WXDLLIMPEXP_CORE, EVT_CANCEL_GENERATION, wxCommandEvent);
@@ -69,6 +70,12 @@ class ChatPanel final : public wxPanel {
 
     /// Moves keyboard focus to the prompt input box.
     void focus_prompt_input() noexcept;
+
+    /// Returns true when the prompt text box currently has keyboard focus.
+    [[nodiscard]] auto is_prompt_focused() const noexcept -> bool;
+
+    /// Scrolls the chat message area vertically by delta_lines (negative = up, positive = down).
+    void scroll_chat_by_lines(int delta_lines) noexcept;
 
     [[nodiscard]] auto get_active_response_stream() const noexcept -> std::string;
     [[nodiscard]] auto get_active_session() const noexcept -> const core::ChatSession &;
@@ -111,7 +118,7 @@ class ChatPanel final : public wxPanel {
     FluentComposerPanel *m_composer_ptr{nullptr};
     wxTextCtrl *m_prompt_input_ptr{nullptr};
     wxButton *m_attach_button_ptr{nullptr};
-    wxButton *m_send_button_ptr{nullptr};
+    FluentSendButton *m_send_button_ptr{nullptr};
     wxButton *m_copy_button_ptr{nullptr};
     wxActivityIndicator *m_spinner_ptr{nullptr};
 

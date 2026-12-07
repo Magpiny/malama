@@ -11,7 +11,7 @@
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-FCC624.svg?logo=linux&logoColor=black)](#build-requirements)
 [![wxWidgets](https://img.shields.io/badge/UI-wxWidgets%203.3-2F6DB2.svg)](https://www.wxwidgets.org/)
 [![Ollama](https://img.shields.io/badge/backend-Ollama-white.svg?logo=ollama&logoColor=black)](https://ollama.com/)
-[![Version](https://img.shields.io/badge/version-0.4.1-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
+[![Version](https://img.shields.io/badge/version-0.4.2-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
 
 [![CI](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml/badge.svg)](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Magpiny/malama?display_name=tag&sort=semver)](https://github.com/Magpiny/malama/releases/latest)
@@ -23,7 +23,7 @@
 ---
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.1 user interface" width="100%">
+  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.2 user interface" width="100%">
 </div>
 
 ---
@@ -32,7 +32,7 @@
 
 - [Overview](#overview)
 - [Why Malama?](#why-malama)
-- [What's New in v0.4.1](#whats-new-in-v041)
+- [What's New in v0.4.2](#whats-new-in-v042)
 - [Roadmap](#roadmap)
   - [Multimodal Asset Ingestion](#multimodal-asset-ingestion)
   - [Context Isolation Boundaries](#context-isolation-boundaries)
@@ -89,13 +89,13 @@ Many desktop AI clients are browser applications packaged as desktop programs. M
 
 ---
 
-## What's New in v0.4.1
+## What's New in v0.4.2
 
-- **Fluent 2 Per-Message Card Canvas (`wxScrolledWindow`):** Replaced the single monolithic HTML view with individual rounded Fluent 2 message cards—your prompts appear in right-aligned accent-tinted bubbles, and Malama's responses appear in left-aligned elevated surface cards with native per-message Copy and Bookmark (☆/★) actions.
-- **60 FPS Streaming & Smart Auto-Scroll:** Older messages are never re-rendered during streaming; only the active response card updates, mid-stream code blocks skip heavy regex highlighting until complete, and auto-scroll respects manual scrolling.
-- **Faster Response Latency:** Added Ollama `keep_alive: "15m"` model residency and a zero-shift read-cursor stream accumulator.
-- **Fluent 2 Visual Polish Across the Entire UI:** Rounded focus-ring input composer, Fluent 2 dark palette (`#1C1D22` canvas, `#262830` cards, `#60CDFF` accent), semantic InfoBar error banners, and refined token budget pill bar.
-- **v0.4.0 Foundation Included:** Per-session inference tuning & system prompts, White → Orange → Green generation ring + exact Ollama `eval_count`/`eval_duration` metrics, full inline Markdown/HTML/entity rendering, dedicated chat canvas styling & zoom, and sub-100 MB memory + security hardening.
+- **Starred Messages Viewer (`Ctrl+Shift+S`):** Browse, preview, copy, jump to session, or unstar any bookmarked message across all SQLite sessions, with a larger, clearer Star icon on every bubble.
+- **Fluent 2 Polish & Keyboard Navigation:** Slightly rounded custom-painted `Send ➤` button, wider Malama response bubbles, harmonious canvas-blended bubble colors, crisp white code Copy/Save links, and Arrow Up/Down + Page Up/Down scrolling on the chat canvas.
+- **Hardened Markdown & LaTeX Rendering:** Native Unicode math symbols (`\alpha`, `\rightarrow`, `\sum`, `\leq`, etc.), `^{...}`/`_{...}` sub/sup, HTML4 entity whitelisting, and guaranteed non-blank fallback for `\\` and unrecognized commands.
+- **Automated AUR Publishing:** Tag pushes (`v*`) now automatically update `PKGBUILD` checksums, generate `.SRCINFO`, and publish to the Arch User Repository via GitHub Actions.
+- **v0.4.0–v0.4.1 Foundation Included:** Fluent 2 per-message card `wxScrolledWindow`, session parameter tuning & system prompts, White → Orange → Green generation ring, `keep_alive: "15m"`, dedicated chat canvas styling/zoom, and sub-100 MB memory + security hardening.
 
 ---
 
@@ -521,7 +521,7 @@ The workflow is defined in [`.github/workflows/ci_cd.yml`](.github/workflows/ci_
 
 #### Automated Release Deployment (`package-appimage`)
 
-- Runs when a version tag such as `v0.4.0` is pushed.
+- Runs when a version tag such as `v0.4.2` is pushed.
 - Compiles optimized release binaries.
 - Packages a standalone AppImage through `scripts/build_appimage.sh`.
 - Publishes `Malama-v*-x86_64.AppImage` to GitHub Releases.

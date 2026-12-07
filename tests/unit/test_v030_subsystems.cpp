@@ -152,6 +152,56 @@ TEST_CASE("Markdown Pipeline renders full characters, tags, entities, and indexe
         REQUIRE(html.contains("&lt;!-- hello --&gt;"));
         REQUIRE(html.contains("&lt;div"));
     }
+
+    SECTION("Renders LaTeX math symbols, braces sub/sup, tables, lists, blockquotes, and links") {
+        const std::string md =
+            "# Title\n"
+            "> Quoted insight\n"
+            "- Item one with ***bold italic*** and [Malama](https://magpiny.github.io/malama)\n"
+            "1. Formula: \\alpha + \\beta \\rightarrow \\sum x_{i}^{2} \\leq \\infty\n"
+            "\n"
+            "| Col A | Col B |\n"
+            "| --- | --- |\n"
+            "| \\pi | \\pm 3.14 |\n";
+        const std::string html = pipeline.process(md, nullptr, false);
+
+        REQUIRE(html.contains("Title"));
+        REQUIRE(html.contains("<blockquote>"));
+        REQUIRE(html.contains("<b><i>bold italic</i></b>"));
+        REQUIRE(html.contains(R"(<a href="https://magpiny.github.io/malama">Malama</a>)"));
+        REQUIRE(html.contains("α"));
+        REQUIRE(html.contains("β"));
+        REQUIRE(html.contains("→"));
+        REQUIRE(html.contains("∑"));
+        REQUIRE(html.contains("x<sub>i</sub><sup>2</sup>"));
+        REQUIRE(html.contains("≤"));
+        REQUIRE(html.contains("∞"));
+        REQUIRE(html.contains("<table"));
+        REQUIRE(html.contains("π"));
+        REQUIRE(html.contains("±"));
+    }
+
+    SECTION("Unrecognized backslash sequences, double backslashes, and unknown entities never render blank") {
+        const std::string md =
+            "Path: C:\\\\Users\\\\malama\\\\file.txt | "
+            "Unknown cmd: \\foobar{x} | "
+            "Matrix break: a \\\\ b | "
+            "Unknown entity: &notrealentity; | "
+            "Double backticks: ``raw `code` here`` | "
+            "Unclosed markers: **unclosed *still visible ~~tilde";
+        const std::string html = pipeline.process(md, nullptr, false);
+
+        REQUIRE(!html.empty());
+        REQUIRE(html.contains("C:\\\\Users\\\\malama\\\\file.txt"));
+        REQUIRE(html.contains("\\foobar{x}"));
+        REQUIRE(html.contains("a \\\\ b"));
+        // Unknown named entity must be escaped to &amp;notrealentity; so wxHtmlWindow won't blank it
+        REQUIRE(html.contains("&amp;notrealentity;"));
+        REQUIRE(html.contains("raw `code` here"));
+        REQUIRE(html.contains("**unclosed"));
+        REQUIRE(html.contains("*still visible"));
+        REQUIRE(html.contains("~~tilde"));
+    }
 }
 
 TEST_CASE("OllamaChatRequest omits empty images and serializes tuning options accurately",

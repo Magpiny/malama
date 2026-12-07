@@ -229,7 +229,21 @@ inline constexpr std::size_t fnv_prime = 1099511628211ULL;
     return std::ranges::all_of(cell, [](char symbol) { return symbol == '-'; });
 }
 
-/// Checks whether text starting at pos is a valid HTML entity (&name;, &#123;, &#x1F600;).
+[[nodiscard]] auto is_known_wxhtml_entity(std::string_view name) noexcept -> bool {
+    static constexpr std::array<std::string_view, 71UZ> known_entities = {
+        "amp",    "lt",     "gt",     "quot",   "apos",   "nbsp",   "ndash",  "mdash",  "hellip",
+        "copy",   "reg",    "trade",  "times",  "divide", "plusmn", "ne",     "le",     "ge",
+        "larr",   "rarr",   "uarr",   "darr",   "harr",   "lArr",   "rArr",   "hArr",   "alpha",
+        "beta",   "gamma",  "delta",  "epsilon","theta",  "lambda", "mu",     "pi",     "sigma",
+        "tau",    "phi",    "psi",    "omega",  "Alpha",  "Beta",   "Gamma",  "Delta",  "Theta",
+        "Lambda", "Pi",     "Sigma",  "Phi",    "Psi",    "Omega",  "infin",  "sum",    "prod",
+        "int",    "radic",  "part",   "nabla",  "deg",    "middot", "bull",   "sect",   "para",
+        "euro",   "pound",  "yen",    "cent",   "frac12", "frac14", "frac34", "micro"};
+    return std::ranges::find(known_entities, name) != known_entities.end();
+}
+
+/// Checks whether text starting at pos is a valid wxHtmlWindow-supported HTML entity.
+/// Unknown &foo; names return 0 so they get escaped to &amp;foo; instead of rendering blank!
 [[nodiscard]] auto match_html_entity(std::string_view text, std::size_t pos) noexcept
     -> std::size_t {
     if (pos >= text.size() || text[pos] != '&') {
@@ -258,10 +272,66 @@ inline constexpr std::size_t fnv_prime = 1099511628211ULL;
         });
         return valid_dec ? (semi - pos + 1UZ) : 0UZ;
     }
-    const bool valid_name = std::ranges::all_of(body, [](char ch) {
-        return std::isalnum(static_cast<unsigned char>(ch)) != 0;
-    });
-    return valid_name ? (semi - pos + 1UZ) : 0UZ;
+    return is_known_wxhtml_entity(body) ? (semi - pos + 1UZ) : 0UZ;
+}
+
+/// Translates common LaTeX backslash math symbols to native UTF-8 Unicode glyphs.
+/// Unknown \commands and literal \\ are ALWAYS preserved verbatim so nothing renders blank.
+[[nodiscard]] auto expand_latex_symbols(std::string_view input) -> std::string {
+    struct SymbolEntry final {
+        std::string_view m_cmd;
+        std::string_view m_utf8;
+    };
+    static constexpr std::array<SymbolEntry, 37UZ> latex_table = {{
+        {"alpha", "α"},       {"beta", "β"},         {"gamma", "γ"},       {"delta", "δ"},
+        {"epsilon", "ε"},     {"theta", "θ"},        {"lambda", "λ"},      {"mu", "μ"},
+        {"pi", "π"},          {"sigma", "σ"},        {"tau", "τ"},         {"phi", "φ"},
+        {"psi", "ψ"},         {"omega", "ω"},        {"Delta", "Δ"},       {"Sigma", "Σ"},
+        {"Omega", "Ω"},       {"infty", "∞"},        {"pm", "±"},          {"times", "×"},
+        {"div", "÷"},         {"neq", "≠"},          {"leq", "≤"},         {"geq", "≥"},
+        {"approx", "≈"},      {"rightarrow", "→"},   {"leftarrow", "←"},   {"leftrightarrow", "↔"},
+        {"Rightarrow", "⇒"},  {"cdot", "·"},         {"sum", "∑"},         {"prod", "∏"},
+        {"int", "∫"},         {"sqrt", "√"},         {"partial", "∂"},     {"nabla", "∇"},
+        {"in", "∈"},
+    }};
+
+    std::string out;
+    out.reserve(input.size());
+
+    for (std::size_t idx = 0UZ; idx < input.size();) {
+        if (input[idx] == '\\' && idx + 1UZ < input.size()) {
+            const char next = input[idx + 1UZ];
+            // Preserve double backslash \\ visibly (never drop to blank!)
+            if (next == '\\') {
+                out += "\\\\";
+                idx += 2UZ;
+                continue;
+            }
+            // Match alphabetic \command (only if followed by non-alpha)
+            if (std::isalpha(static_cast<unsigned char>(next)) != 0) {
+                std::size_t end = idx + 1UZ;
+                while (end < input.size() &&
+                       std::isalpha(static_cast<unsigned char>(input[end])) != 0) {
+                    ++end;
+                }
+                const std::string_view cmd = input.substr(idx + 1UZ, end - idx - 1UZ);
+                const auto it = std::ranges::find_if(
+                    latex_table, [cmd](const SymbolEntry &e) { return e.m_cmd == cmd; });
+                if (it != latex_table.end()) {
+                    out.append(it->m_utf8);
+                    idx = end;
+                    continue;
+                }
+                // Unrecognized \command: preserve verbatim so it NEVER renders blank
+                out.append(input.substr(idx, end - idx));
+                idx = end;
+                continue;
+            }
+        }
+        out.push_back(input[idx]);
+        ++idx;
+    }
+    return out;
 }
 
 /// Whitelisted safe inline HTML tags that LLMs commonly emit (mapped to wxHtmlWindow tags).
@@ -524,23 +594,27 @@ auto Pipeline::decorate_inline_text(std::string_view text_content, bool cache_fr
         }
     }
 
-    // Protect inline `code` spans first so markdown markers inside code aren't rewritten
+    // Protect inline `code` (and ``code``) spans first so markdown markers inside aren't rewritten
     std::vector<std::string> code_spans;
     std::string without_code;
     without_code.reserve(text_content.size());
 
     for (std::size_t idx = 0UZ; idx < text_content.size();) {
         if (text_content[idx] == '`') {
-            const std::size_t end_tick = text_content.find('`', idx + 1UZ);
-            if (end_tick != std::string_view::npos) {
+            const bool is_double =
+                (idx + 1UZ < text_content.size() && text_content[idx + 1UZ] == '`');
+            const std::size_t delim_len = is_double ? 2UZ : 1UZ;
+            const std::string_view delim = is_double ? "``" : "`";
+            const std::size_t end_tick = text_content.find(delim, idx + delim_len);
+            if (end_tick != std::string_view::npos && end_tick > idx + delim_len) {
                 const std::string_view code_view =
-                    text_content.substr(idx + 1UZ, end_tick - idx - 1UZ);
+                    text_content.substr(idx + delim_len, end_tick - idx - delim_len);
                 const std::size_t span_id = code_spans.size();
                 code_spans.push_back("<font color=\"" + m_theme.m_code_string +
                                      "\" face=\"monospace\">" + escape_plain_code(code_view) +
                                      "</font>");
                 without_code += std::format("\x1E{}\x1F", span_id);
-                idx = end_tick + 1UZ;
+                idx = end_tick + delim_len;
                 continue;
             }
         }
@@ -548,12 +622,15 @@ auto Pipeline::decorate_inline_text(std::string_view text_content, bool cache_fr
         ++idx;
     }
 
-    std::string processed = escape_inline_preserving_safe_markup(without_code);
+    std::string processed =
+        escape_inline_preserving_safe_markup(expand_latex_symbols(without_code));
 
     static const boost::regex bold_italic_pattern(R"(\*\*\*([^\*]+?)\*\*\*)");
     static const boost::regex bold_pattern(R"(\*\*([^\*]+?)\*\*)");
     static const boost::regex italic_pattern(R"((?<!\*)\*([^\*\n]+?)\*(?!\*))");
     static const boost::regex strike_pattern(R"(~~([^~]+?)~~)");
+    static const boost::regex latex_sup_pattern(R"(\^\{([^\}<]+?)\})");
+    static const boost::regex latex_sub_pattern(R"(_\{([^\}<]+?)\})");
     static const boost::regex sup_pattern(R"(\^([^\^\s<][^\^<]*?)\^)");
     static const boost::regex sub_pattern(R"((?<!~)~([^~\s<][^~<]*?)~(?!~))");
     static const boost::regex link_pattern(R"(\[([^\]]+)\]\((https?://[^\s\)]+)\))");
@@ -563,6 +640,8 @@ auto Pipeline::decorate_inline_text(std::string_view text_content, bool cache_fr
     processed = boost::regex_replace(processed, italic_pattern, "<i>$1</i>");
     // wxHtmlWindow supports <s> natively (unlike <del>)
     processed = boost::regex_replace(processed, strike_pattern, "<s>$1</s>");
+    processed = boost::regex_replace(processed, latex_sup_pattern, "<sup>$1</sup>");
+    processed = boost::regex_replace(processed, latex_sub_pattern, "<sub>$1</sub>");
     processed = boost::regex_replace(processed, sup_pattern, "<sup>$1</sup>");
     processed = boost::regex_replace(processed, sub_pattern, "<sub>$1</sub>");
     processed = boost::regex_replace(processed, link_pattern, R"(<a href="$2">$1</a>)");
@@ -765,7 +844,7 @@ auto Pipeline::decorate_code_block(std::string_view code, const std::string &lan
         const std::size_t block_id = code_blocks_out->size();
         code_blocks_out->emplace_back(code);
         actions_html = std::format(
-            R"(<div align="right"><a href="malama://copy_code:{0}" title="Copy"><font size="-1">&#x1F4CB; Copy</font></a>&nbsp;&nbsp;<a href="malama://download_code:{0}" title="Download"><font size="-1">&#x1F4E5; Save</font></a></div>)",
+            R"(<div align="right"><a href="malama://copy_code:{0}" title="Copy"><font size="-1" color="#F3F3F3"><b>&#x1F4CB; Copy</b></font></a>&nbsp;&nbsp;&nbsp;<a href="malama://download_code:{0}" title="Save"><font size="-1" color="#F3F3F3"><b>&#x1F4E5; Save</b></font></a></div>)",
             block_id);
     }
 

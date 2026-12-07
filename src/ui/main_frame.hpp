@@ -71,6 +71,7 @@ class MainFrame final : public wxFrame {
     // Action Handlers
     void on_preferences_action(wxCommandEvent &event) noexcept;
     void on_session_params_action(wxCommandEvent &event) noexcept;
+    void on_starred_messages_action(wxCommandEvent &event) noexcept;
     void on_export_session_action(wxCommandEvent &event) noexcept;
     void on_zoom_in_action(wxCommandEvent &event) noexcept;
     void on_zoom_out_action(wxCommandEvent &event) noexcept;

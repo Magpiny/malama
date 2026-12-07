@@ -6,6 +6,6 @@ Icon=malama
 Terminal=false
 Type=Application
 Categories=Development;Education;
-X-AppImage-Version=0.4.1
+X-AppImage-Version=0.4.2
 X-AppImage-Name=Malama
 StartupWMClass=malama

@@ -22,17 +22,22 @@
 #include <string>
 #include <wx/aboutdlg.h>
 #include <wx/bitmap.h>
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
 #include <wx/dirdlg.h>
 #include <wx/event.h>
 #include <wx/filename.h>
 #include <wx/hyperlink.h>
 #include <wx/icon.h>
 #include <wx/image.h>
+#include <wx/listbox.h>
 #include <wx/log.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/notifmsg.h>
 #include <wx/stdpaths.h>
 #include <wx/string.h>
+#include <wx/textctrl.h>
 
 #include "common/constants.hpp"
 #include "config/config_manager.hpp"
@@ -79,6 +84,7 @@ wxDECLARE_EVENT(EVT_USER_PROMPT, wxCommandEvent);
 inline constexpr int id_menu_preferences = 12001;
 inline constexpr int id_menu_session_params = 12002;
 inline constexpr int id_menu_new_chat = 12010;
+inline constexpr int id_menu_starred_messages = 12011;
 inline constexpr int id_menu_export_session = 12006;
 inline constexpr int id_menu_zoom_in = 12007;
 inline constexpr int id_menu_zoom_out = 12008;
@@ -325,6 +331,8 @@ void MainFrame::setup_menu_bar() noexcept {
                                  "Start a fresh conversation thread");
         session_menu_ptr->Append(id_menu_session_params, "Session Parameters...\tCtrl+Shift+P",
                                  "Tune temperature, context size (num_ctx), and system prompt");
+        session_menu_ptr->Append(id_menu_starred_messages, "Starred Messages...\tCtrl+Shift+S",
+                                 "Browse and open bookmarked messages across all sessions");
         session_menu_ptr->AppendSeparator();
         session_menu_ptr->Append(id_menu_export_session, "Export Session...\tCtrl+E",
                                  "Export current conversation to Markdown");
@@ -389,6 +397,7 @@ void MainFrame::bind_action_events() noexcept {
     Bind(wxEVT_MENU, &MainFrame::on_preferences_action, this, id_menu_preferences);
     Bind(wxEVT_MENU, &MainFrame::on_new_chat_action, this, id_menu_new_chat);
     Bind(wxEVT_MENU, &MainFrame::on_session_params_action, this, id_menu_session_params);
+    Bind(wxEVT_MENU, &MainFrame::on_starred_messages_action, this, id_menu_starred_messages);
     Bind(wxEVT_MENU, &MainFrame::on_export_session_action, this, id_menu_export_session);
     Bind(wxEVT_MENU, &MainFrame::on_zoom_in_action, this, id_menu_zoom_in);
     Bind(wxEVT_MENU, &MainFrame::on_zoom_out_action, this, id_menu_zoom_out);
@@ -422,7 +431,8 @@ void MainFrame::bind_action_events() noexcept {
 }
 
 void MainFrame::on_char_hook(wxKeyEvent &event) noexcept {
-    if (event.GetKeyCode() == WXK_ESCAPE && m_is_generating) {
+    const int key = event.GetKeyCode();
+    if (key == WXK_ESCAPE && m_is_generating) {
         m_is_generating = false;
         if (m_chat_panel_ptr != nullptr) {
             m_chat_panel_ptr->stop_spinner();
@@ -432,6 +442,28 @@ void MainFrame::on_char_hook(wxKeyEvent &event) noexcept {
         }
         return;
     }
+
+    // Arrow Up/Down & Page Up/Down scroll the chat canvas when not editing prompt text
+    // (or anytime with Alt+Up / Alt+Down)
+    if (m_chat_panel_ptr != nullptr && (!m_chat_panel_ptr->is_prompt_focused() || event.AltDown())) {
+        if (key == WXK_UP) {
+            m_chat_panel_ptr->scroll_chat_by_lines(-4);
+            return;
+        }
+        if (key == WXK_DOWN) {
+            m_chat_panel_ptr->scroll_chat_by_lines(4);
+            return;
+        }
+        if (key == WXK_PAGEUP) {
+            m_chat_panel_ptr->scroll_chat_by_lines(-18);
+            return;
+        }
+        if (key == WXK_PAGEDOWN) {
+            m_chat_panel_ptr->scroll_chat_by_lines(18);
+            return;
+        }
+    }
+
     event.Skip();
 }
 
@@ -539,6 +571,121 @@ void MainFrame::on_session_params_action(wxCommandEvent &WXUNUSED(event)) noexce
             m_current_session_params.m_num_ctx, m_current_session_params.m_system_prompt.size());
         update_window_title();
     }
+}
+
+void MainFrame::on_starred_messages_action(wxCommandEvent &WXUNUSED(event)) noexcept {
+    if (m_history_manager_ptr == nullptr) {
+        return;
+    }
+
+    auto starred = m_history_manager_ptr->LoadStarredMessages();
+    if (starred.empty()) {
+        wxMessageBox("No starred messages yet.\nClick the ☆ icon on any chat bubble to bookmark it.",
+                     "Starred Messages", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    wxDialog dlg(this, wxID_ANY, "Starred Messages", wxDefaultPosition, wxSize(680, 480),
+                 wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    auto *root = new wxBoxSizer(wxVERTICAL);
+    auto *list = new wxListBox(&dlg, wxID_ANY, wxDefaultPosition, wxSize(-1, 180));
+    auto *preview = new wxTextCtrl(&dlg, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                   wxTE_MULTILINE | wxTE_READONLY | wxTE_WORDWRAP);
+
+    auto rebuild_list = [&]() {
+        list->Clear();
+        for (const auto &entry : starred) {
+            std::string snippet = entry.m_message.m_content;
+            std::ranges::replace(snippet, '\n', ' ');
+            if (snippet.size() > 72UZ) {
+                snippet = snippet.substr(0UZ, 72UZ) + "...";
+            }
+            const std::string role_tag =
+                (entry.m_message.m_role == core::MessageRole::User) ? "You" : "Malama";
+            list->Append(wxString::FromUTF8(
+                std::format("★ [{}] ({}) {}", entry.m_session_title, role_tag, snippet)));
+        }
+        if (!starred.empty()) {
+            list->SetSelection(0);
+            preview->SetValue(wxString::FromUTF8(starred[0UZ].m_message.m_content));
+        } else {
+            preview->Clear();
+        }
+    };
+    rebuild_list();
+
+    list->Bind(wxEVT_LISTBOX, [&](wxCommandEvent &) {
+        const int sel = list->GetSelection();
+        if (sel != wxNOT_FOUND && sel >= 0 && static_cast<std::size_t>(sel) < starred.size()) {
+            preview->SetValue(
+                wxString::FromUTF8(starred[static_cast<std::size_t>(sel)].m_message.m_content));
+        }
+    });
+
+    auto *btn_row = new wxBoxSizer(wxHORIZONTAL);
+    auto *copy_btn = new wxButton(&dlg, wxID_ANY, "Copy");
+    auto *open_btn = new wxButton(&dlg, wxID_ANY, "Open Session");
+    auto *unstar_btn = new wxButton(&dlg, wxID_ANY, "Remove Star");
+    auto *close_btn = new wxButton(&dlg, wxID_CANCEL, "Close");
+
+    copy_btn->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+        const int sel = list->GetSelection();
+        if (sel == wxNOT_FOUND || sel < 0 || static_cast<std::size_t>(sel) >= starred.size()) {
+            return;
+        }
+        if (wxTheClipboard->Open()) {
+            wxTheClipboard->Clear();
+            const auto &txt = starred[static_cast<std::size_t>(sel)].m_message.m_content;
+            wxTheClipboard->SetData(new wxTextDataObject(wxString::FromUTF8(txt)));
+            wxTheClipboard->Close();
+            wxNotificationMessage toast("malama", "Starred message copied to clipboard.");
+            toast.Show(wxICON_INFORMATION);
+        }
+    });
+
+    open_btn->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+        const int sel = list->GetSelection();
+        if (sel == wxNOT_FOUND || sel < 0 || static_cast<std::size_t>(sel) >= starred.size()) {
+            return;
+        }
+        const std::string target_sid = starred[static_cast<std::size_t>(sel)].m_session_id;
+        auto session_opt = m_history_manager_ptr->LoadSession(target_sid);
+        if (session_opt.has_value() && m_chat_panel_ptr != nullptr) {
+            m_current_session_id = target_sid;
+            m_current_session_params = session_opt->m_metadata.m_parameters;
+            m_chat_panel_ptr->load_history(session_opt.value());
+            if (m_sidebar_panel_ptr != nullptr) {
+                m_sidebar_panel_ptr->select_session_by_id(target_sid);
+            }
+            update_window_title();
+        }
+        dlg.EndModal(wxID_OK);
+    });
+
+    unstar_btn->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+        const int sel = list->GetSelection();
+        if (sel == wxNOT_FOUND || sel < 0 || static_cast<std::size_t>(sel) >= starred.size()) {
+            return;
+        }
+        const auto idx = static_cast<std::size_t>(sel);
+        m_history_manager_ptr->ToggleMessageStar(starred[idx].m_session_id,
+                                                 starred[idx].m_message.m_id);
+        starred.erase(starred.begin() + static_cast<std::ptrdiff_t>(idx));
+        rebuild_list();
+    });
+
+    btn_row->Add(copy_btn, 0, wxRIGHT, 6);
+    btn_row->Add(open_btn, 0, wxRIGHT, 6);
+    btn_row->Add(unstar_btn, 0, wxRIGHT, 6);
+    btn_row->AddStretchSpacer(1);
+    btn_row->Add(close_btn, 0);
+
+    root->Add(list, 0, wxEXPAND | wxALL, 10);
+    root->Add(preview, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+    root->Add(btn_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+    dlg.SetSizer(root);
+    dlg.CenterOnParent();
+    dlg.ShowModal();
 }
 
 void MainFrame::on_exit_action(wxCommandEvent &WXUNUSED(event)) noexcept {

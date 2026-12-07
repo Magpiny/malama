@@ -45,6 +45,46 @@ constexpr int min_html_height = 24;
     return wxString::FromUTF8(sv.data(), sv.size());
 }
 
+[[nodiscard]] auto shift_color(const wxColour &base, int dr, int dg, int db) noexcept -> wxColour {
+    const auto clamp_u8 = [](int v) -> unsigned char {
+        return static_cast<unsigned char>(std::clamp(v, 0, 255));
+    };
+    return wxColour(clamp_u8(static_cast<int>(base.Red()) + dr),
+                    clamp_u8(static_cast<int>(base.Green()) + dg),
+                    clamp_u8(static_cast<int>(base.Blue()) + db));
+}
+
+struct BubblePalette final {
+    wxColour m_fill;
+    wxColour m_border;
+};
+
+/// Derives harmonious Fluent 2 bubble surfaces directly from the active chat canvas color
+/// so bubbles always blend cleanly with any user-chosen background without color clashing.
+[[nodiscard]] auto derive_bubble_palette(core::MessageRole role,
+                                         const wxColour &canvas_bg) noexcept -> BubblePalette {
+    const bool is_dark =
+        (static_cast<int>(canvas_bg.Red()) + static_cast<int>(canvas_bg.Green()) +
+         static_cast<int>(canvas_bg.Blue())) < 384;
+    if (role == core::MessageRole::User) {
+        return is_dark ? BubblePalette{shift_color(canvas_bg, 10, 18, 32),
+                                       shift_color(canvas_bg, 26, 40, 62)}
+                       : BubblePalette{shift_color(canvas_bg, -24, -14, 0),
+                                       shift_color(canvas_bg, -44, -28, -8)};
+    }
+    if (role == core::MessageRole::System) {
+        return is_dark ? BubblePalette{shift_color(canvas_bg, 6, 7, 10),
+                                       shift_color(canvas_bg, 20, 22, 28)}
+                       : BubblePalette{shift_color(canvas_bg, -8, -8, -6),
+                                       shift_color(canvas_bg, -22, -22, -18)};
+    }
+    // Assistant (Malama) elevated Fluent 2 card
+    return is_dark ? BubblePalette{shift_color(canvas_bg, 9, 10, 13),
+                                   shift_color(canvas_bg, 24, 26, 33)}
+                   : BubblePalette{shift_color(canvas_bg, -10, -10, -8),
+                                   shift_color(canvas_bg, -26, -26, -22)};
+}
+
 }  // namespace
 
 /// Custom double-buffered Fluent 2 rounded container panel with subtle 1px hairline border.
@@ -128,29 +168,25 @@ auto MessageCard::compute_bubble_width(int viewport_width) const noexcept -> int
     if (m_role == core::MessageRole::System) {
         return std::clamp(static_cast<int>(static_cast<double>(usable) * 0.70), 260, 680);
     }
-    return std::clamp(static_cast<int>(static_cast<double>(usable) * 0.86), 300, 960);
+    // Wider Malama assistant card so code blocks and tables breathe comfortably
+    return std::clamp(static_cast<int>(static_cast<double>(usable) * 0.92), 320, 1140);
 }
 
 void MessageCard::setup_layout() noexcept {
     const wxColour canvas_bg(wxString::FromUTF8(m_theme.m_chat_bg));
-    wxColour fill_col;
-    wxColour border_col;
+    const auto palette = derive_bubble_palette(m_role, canvas_bg);
+    const wxColour fill_col = palette.m_fill;
+    const wxColour border_col = palette.m_border;
     wxColour role_fg;
     wxString role_title;
 
     if (m_role == core::MessageRole::User) {
-        fill_col = wxColour(to_wx(constants::fluent_user_bubble_bg));
-        border_col = wxColour(to_wx(constants::fluent_user_bubble_border));
-        role_fg = wxColour(to_wx(constants::fluent_accent_blue));
+        role_fg = wxColour(wxString::FromUTF8(m_theme.m_text_accent));
         role_title = wxString::FromUTF8("You");
     } else if (m_role == core::MessageRole::System) {
-        fill_col = wxColour(wxString::FromUTF8(m_theme.m_surface_color));
-        border_col = wxColour(to_wx(constants::fluent_card_border));
         role_fg = wxColour(to_wx(constants::secondary_text_color));
         role_title = wxString::FromUTF8("System");
     } else {
-        fill_col = wxColour(to_wx(constants::fluent_card_bg));
-        border_col = wxColour(to_wx(constants::fluent_card_border));
         role_fg = wxColour(wxString::FromUTF8(m_theme.m_text_accent));
         role_title = wxString::FromUTF8("Malama");
     }
@@ -170,7 +206,7 @@ void MessageCard::setup_layout() noexcept {
                  wxSize(26, 22), wxBU_EXACTFIT | wxBORDER_NONE);
     m_star_btn_ptr = new (std::nothrow)
         wxButton(m_bubble_ptr, wxID_ANY, wxString::FromUTF8(m_is_starred ? "★" : "☆"),
-                 wxDefaultPosition, wxSize(26, 22), wxBU_EXACTFIT | wxBORDER_NONE);
+                 wxDefaultPosition, wxSize(30, 26), wxBU_EXACTFIT | wxBORDER_NONE);
     m_html_view_ptr = new (std::nothrow) wxHtmlWindow(
         m_bubble_ptr, wxID_ANY, wxDefaultPosition, wxDefaultSize,
         wxHW_SCROLLBAR_NEVER | wxBORDER_NONE);
@@ -202,6 +238,10 @@ void MessageCard::setup_layout() noexcept {
     style_action_btn(m_star_btn_ptr,
                      m_is_starred ? wxColour("#FCE100") : subtle_fg,
                      "Bookmark / Star message");
+    wxFont star_font = m_star_btn_ptr->GetFont();
+    star_font.SetPointSize(13);
+    star_font.MakeBold();
+    m_star_btn_ptr->SetFont(star_font);
 
     if (m_role == core::MessageRole::System) {
         m_star_btn_ptr->Hide();
@@ -258,18 +298,9 @@ void MessageCard::apply_theme(const config::AppearanceConfig &theme) noexcept {
     const wxColour canvas_bg(wxString::FromUTF8(m_theme.m_chat_bg));
     SetBackgroundColour(canvas_bg);
 
-    wxColour fill_col;
-    wxColour border_col;
-    if (m_role == core::MessageRole::User) {
-        fill_col = wxColour(to_wx(constants::fluent_user_bubble_bg));
-        border_col = wxColour(to_wx(constants::fluent_user_bubble_border));
-    } else if (m_role == core::MessageRole::System) {
-        fill_col = wxColour(wxString::FromUTF8(m_theme.m_surface_color));
-        border_col = wxColour(to_wx(constants::fluent_card_border));
-    } else {
-        fill_col = wxColour(to_wx(constants::fluent_card_bg));
-        border_col = wxColour(to_wx(constants::fluent_card_border));
-    }
+    const auto palette = derive_bubble_palette(m_role, canvas_bg);
+    const wxColour fill_col = palette.m_fill;
+    const wxColour border_col = palette.m_border;
 
     if (m_bubble_ptr != nullptr) {
         m_bubble_ptr->set_colors(canvas_bg, fill_col, border_col);
@@ -315,14 +346,10 @@ void MessageCard::render_body(bool is_streaming) noexcept {
     const std::string body_html =
         m_pipeline.process(m_raw_markdown, &m_code_blocks, !is_streaming);
 
-    std::string bubble_bg_hex;
-    if (m_role == core::MessageRole::User) {
-        bubble_bg_hex = std::string(constants::fluent_user_bubble_bg);
-    } else if (m_role == core::MessageRole::System) {
-        bubble_bg_hex = m_theme.m_surface_color;
-    } else {
-        bubble_bg_hex = std::string(constants::fluent_card_bg);
-    }
+    const wxColour canvas_bg(wxString::FromUTF8(m_theme.m_chat_bg));
+    const auto palette = derive_bubble_palette(m_role, canvas_bg);
+    const std::string bubble_bg_hex =
+        palette.m_fill.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(wxConvUTF8);
 
     std::string complete_html;
     complete_html.reserve(body_html.size() + 200UZ);
@@ -330,7 +357,7 @@ void MessageCard::render_body(bool is_streaming) noexcept {
     complete_html += bubble_bg_hex;
     complete_html += "\" text=\"";
     complete_html += m_theme.m_chat_text;
-    complete_html += "\"><font color=\"";
+    complete_html += "\" link=\"#7aa2f7\" vlink=\"#7aa2f7\"><font color=\"";
     complete_html += m_theme.m_chat_text;
     complete_html += "\" face=\"";
     complete_html += m_theme.m_chat_font_family;

@@ -308,3 +308,80 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ---------------------------------------------------------------------------
+  # 7. Release: Auto-Publish PKGBUILD & .SRCINFO to Arch User Repository (AUR)
+  # ---------------------------------------------------------------------------
+  publish-aur:
+    name: Publish to AUR (Arch User Repository)
+    needs:
+      - publish-release
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.publish-release.result == 'success'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Check AUR SSH Secret
+        id: check-aur
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "${AUR_SSH_PRIVATE_KEY}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "AUR_SSH_PRIVATE_KEY secret not configured; skipping AUR publish."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install AUR Publish Prerequisites
+        if: steps.check-aur.outputs.enabled == 'true'
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm git openssh curl
+
+      - name: Checkout Code
+        if: steps.check-aur.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Update PKGBUILD Checksum, Generate .SRCINFO & Push to AUR
+        if: steps.check-aur.outputs.enabled == 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME || 'Magpiny' }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL || 'magpinyb@proton.me' }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          TARBALL_URL="https://github.com/magpiny/malama/archive/refs/tags/v${VERSION}.tar.gz"
+          echo "Fetching release tarball checksum for v${VERSION}..."
+          SHA256="$(curl -fsSL "${TARBALL_URL}" | sha256sum | awk '{print $1}')"
+
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" PKGBUILD/PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD/PKGBUILD
+          sed -i "s/^sha256sums=.*/sha256sums=('${SHA256}')/" PKGBUILD/PKGBUILD
+
+          # makepkg --printsrcinfo must run as a non-root user
+          useradd -m builder || true
+          chown -R builder:builder PKGBUILD
+          su - builder -c "cd '${GITHUB_WORKSPACE}/PKGBUILD' && makepkg --printsrcinfo > .SRCINFO"
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o StrictHostKeyChecking=accept-new"
+          git clone ssh://aur@aur.archlinux.org/malama.git /tmp/aur-malama
+          cp PKGBUILD/PKGBUILD PKGBUILD/.SRCINFO /tmp/aur-malama/
+          cd /tmp/aur-malama
+          git config user.name "${AUR_USERNAME}"
+          git config user.email "${AUR_EMAIL}"
+          git add PKGBUILD .SRCINFO
+          if ! git diff --cached --quiet; then
+            git commit -m "release: bump malama to v${VERSION}"
+            git push origin master
+            echo "Published malama v${VERSION} to AUR."
+          else
+            echo "AUR package is already up to date."
+          fi

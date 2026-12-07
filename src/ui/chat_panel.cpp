@@ -127,6 +127,96 @@ class FluentComposerPanel final : public wxPanel {
     bool m_is_focused{false};
 };
 
+/// Slightly rounded Fluent 2 accent Send button with smooth hover and press feedback.
+class FluentSendButton final : public wxPanel {
+   public:
+    explicit FluentSendButton(wxWindow *parent_ptr, std::function<void()> on_click)
+        : wxPanel(parent_ptr, wxID_ANY, wxDefaultPosition, wxSize(84, 34), wxBORDER_NONE),
+          m_parent_bg(to_wx(constants::chatinput_bg_color)),
+          m_fill_normal(to_wx(constants::fluent_accent_fill)),
+          m_fill_hover(to_wx(constants::fluent_accent_hover)),
+          m_fill_press(to_wx(constants::fluent_accent_press)),
+          m_on_click(std::move(on_click)) {
+        SetMinSize(wxSize(84, 34));
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        SetCursor(wxCursor(wxCURSOR_HAND));
+        SetToolTip("Send prompt to local LLM");
+
+        Bind(wxEVT_PAINT, &FluentSendButton::on_paint, this);
+        Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent &evt) {
+            m_hovered = true;
+            Refresh(false);
+            evt.Skip();
+        });
+        Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent &evt) {
+            m_hovered = false;
+            m_pressed = false;
+            Refresh(false);
+            evt.Skip();
+        });
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &evt) {
+            m_pressed = true;
+            Refresh(false);
+            evt.Skip();
+        });
+        Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &evt) {
+            const bool fire = m_pressed && m_hovered;
+            m_pressed = false;
+            Refresh(false);
+            if (fire && m_on_click) {
+                m_on_click();
+            }
+            evt.Skip();
+        });
+    }
+
+    void set_parent_bg(const wxColour &bg) noexcept {
+        m_parent_bg = bg;
+        Refresh(false);
+    }
+
+   private:
+    void on_paint(wxPaintEvent &WXUNUSED(event)) noexcept {
+        wxAutoBufferedPaintDC dc(this);
+        dc.SetBackground(wxBrush(m_parent_bg));
+        dc.Clear();
+
+        const wxSize sz = GetClientSize();
+        if (sz.GetWidth() <= 4 || sz.GetHeight() <= 4) {
+            return;
+        }
+        auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
+        if (gc == nullptr) {
+            return;
+        }
+
+        const wxColour fill = m_pressed   ? m_fill_press
+                              : m_hovered ? m_fill_hover
+                                          : m_fill_normal;
+        gc->SetBrush(wxBrush(fill));
+        gc->SetPen(*wxTRANSPARENT_PEN);
+        gc->DrawRoundedRectangle(0.5, 0.5, static_cast<double>(sz.GetWidth()) - 1.0,
+                                 static_cast<double>(sz.GetHeight()) - 1.0, 8.0);
+
+        wxFont f = GetFont();
+        f.MakeBold();
+        dc.SetFont(f);
+        dc.SetTextForeground(wxColour("#F3F3F3"));
+        const wxString label = wxString::FromUTF8("Send ➤");
+        const wxSize tsz = dc.GetTextExtent(label);
+        dc.DrawText(label, (sz.GetWidth() - tsz.GetWidth()) / 2,
+                    (sz.GetHeight() - tsz.GetHeight()) / 2);
+    }
+
+    wxColour m_parent_bg;
+    wxColour m_fill_normal;
+    wxColour m_fill_hover;
+    wxColour m_fill_press;
+    bool m_hovered{false};
+    bool m_pressed{false};
+    std::function<void()> m_on_click;
+};
+
 ChatPanel::ChatPanel(wxWindow *parent_ptr)
     : wxPanel(parent_ptr, wxID_ANY),
       m_render_timer(this),
@@ -193,9 +283,10 @@ void ChatPanel::setup_layout() noexcept {
     m_copy_button_ptr = new (std::nothrow)
         wxButton(m_composer_ptr, wxID_ANY, wxString::FromUTF8("📋"), wxDefaultPosition,
                  wxSize(34, 34), wxBU_EXACTFIT | wxBORDER_NONE);
-    m_send_button_ptr = new (std::nothrow)
-        wxButton(m_composer_ptr, wxID_ANY, wxString::FromUTF8("Send ➤"), wxDefaultPosition,
-                 wxSize(82, 34), wxBORDER_NONE);
+    m_send_button_ptr = new (std::nothrow) FluentSendButton(m_composer_ptr, [this]() {
+        wxCommandEvent dummy;
+        on_send_action(dummy);
+    });
 
     if (m_attach_button_ptr == nullptr || m_prompt_input_ptr == nullptr ||
         m_spinner_ptr == nullptr || m_copy_button_ptr == nullptr || m_send_button_ptr == nullptr)
@@ -213,11 +304,6 @@ void ChatPanel::setup_layout() noexcept {
 
     m_copy_button_ptr->SetToolTip("Copy last response to clipboard");
     m_copy_button_ptr->SetCursor(wxCursor(wxCURSOR_HAND));
-
-    m_send_button_ptr->SetToolTip("Send prompt to local LLM");
-    m_send_button_ptr->SetCursor(wxCursor(wxCURSOR_HAND));
-    m_send_button_ptr->SetBackgroundColour(wxColour(to_wx(constants::fluent_accent_fill)));
-    m_send_button_ptr->SetForegroundColour(wxColour("#FFFFFF"));
 
     input_control_sizer->Add(m_attach_button_ptr, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 6);
     input_control_sizer->Add(m_prompt_input_ptr, 1, wxEXPAND | wxTOP | wxBOTTOM, 8);
@@ -259,6 +345,24 @@ void ChatPanel::focus_prompt_input() noexcept {
     if (m_prompt_input_ptr != nullptr) {
         m_prompt_input_ptr->SetFocus();
     }
+}
+
+auto ChatPanel::is_prompt_focused() const noexcept -> bool {
+    return (m_prompt_input_ptr != nullptr) && (wxWindow::FindFocus() == m_prompt_input_ptr);
+}
+
+void ChatPanel::scroll_chat_by_lines(int delta_lines) noexcept {
+    if (m_chat_scroll_ptr == nullptr) {
+        return;
+    }
+    int vx = 0;
+    int vy = 0;
+    m_chat_scroll_ptr->GetViewStart(&vx, &vy);
+    const int virt_h = m_chat_scroll_ptr->GetVirtualSize().GetHeight();
+    const int client_h = m_chat_scroll_ptr->GetClientSize().GetHeight();
+    const int max_y = std::max(0, (virt_h - client_h + scroll_unit_px) / scroll_unit_px);
+    const int next_y = std::clamp(vy + delta_lines, 0, max_y);
+    m_chat_scroll_ptr->Scroll(vx, next_y);
 }
 
 void ChatPanel::clear_message_cards() noexcept {
@@ -337,8 +441,7 @@ void ChatPanel::apply_appearance_settings() noexcept {
         m_copy_button_ptr->SetForegroundColour(primary_fg);
     }
     if (m_send_button_ptr != nullptr) {
-        m_send_button_ptr->SetBackgroundColour(wxColour(to_wx(constants::fluent_accent_fill)));
-        m_send_button_ptr->SetForegroundColour(wxColour("#FFFFFF"));
+        m_send_button_ptr->set_parent_bg(surface_bg);
     }
 
     Layout();
@@ -898,7 +1001,6 @@ void ChatPanel::bind_events() noexcept {
     Bind(wxEVT_TIMER, &ChatPanel::on_render_timer, this);
     m_chat_scroll_ptr->Bind(wxEVT_SIZE, &ChatPanel::on_scroll_resize, this);
     m_chat_scroll_ptr->Bind(wxEVT_MOUSEWHEEL, &ChatPanel::on_chat_mouse_wheel, this);
-    m_send_button_ptr->Bind(wxEVT_BUTTON, &ChatPanel::on_send_action, this);
     m_attach_button_ptr->Bind(wxEVT_BUTTON, &ChatPanel::on_attach_action, this);
     m_copy_button_ptr->Bind(wxEVT_BUTTON, &ChatPanel::on_copy_action, this);
     m_prompt_input_ptr->Bind(wxEVT_KEY_DOWN, &ChatPanel::on_prompt_key_down, this);
