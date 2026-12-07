@@ -403,6 +403,40 @@ auto HistoryManager::LoadSession(const std::string &session_id) const
     return session_obj;
 }
 
+auto HistoryManager::LoadStarredMessages() const -> std::vector<StarredMessageEntry> {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<StarredMessageEntry> results;
+    if (m_db_handle == nullptr) {
+        return results;
+    }
+
+    const char *sql_starred =
+        "SELECT m.session_id, s.title, m.message_id, m.role, m.content, m.timestamp "
+        "FROM messages m "
+        "JOIN sessions s ON s.session_id = m.session_id "
+        "WHERE m.is_starred = 1 "
+        "ORDER BY m.timestamp DESC;";
+
+    sqlite3_stmt *statement_ptr = nullptr;
+    if (sqlite3_prepare_v2(m_db_handle, sql_starred, -1, &statement_ptr, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(statement_ptr) == SQLITE_ROW) {
+            StarredMessageEntry entry;
+            entry.m_session_id = safe_column_text(statement_ptr, 0);
+            entry.m_session_title = safe_column_text(statement_ptr, 1);
+            entry.m_message.m_id = safe_column_text(statement_ptr, 2);
+            entry.m_message.m_role =
+                static_cast<core::MessageRole>(sqlite3_column_int(statement_ptr, 3));
+            entry.m_message.m_content = safe_column_text(statement_ptr, 4);
+            entry.m_message.m_timestamp =
+                static_cast<uint64_t>(sqlite3_column_int64(statement_ptr, 5));
+            entry.m_message.m_is_starred = true;
+            results.push_back(std::move(entry));
+        }
+        sqlite3_finalize(statement_ptr);
+    }
+    return results;
+}
+
 HistoryManager::~HistoryManager() {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_db_handle != nullptr) {

@@ -23,6 +23,12 @@ struct sqlite3;  // Opaque forward pointer configuration to block internal leaks
 
 namespace malama::engine::storage {
 
+struct StarredMessageEntry final {
+    std::string m_session_id;
+    std::string m_session_title;
+    core::Message m_message;
+};
+
 class HistoryManager final {
    public:
     // Initializes directory frames and provisions the synchronized SQLite database
@@ -53,6 +59,7 @@ class HistoryManager final {
     [[nodiscard]] auto LoadAllMetadata() const -> std::vector<core::SessionMetadata>;
     [[nodiscard]] auto LoadSession(const std::string &session_id) const
         -> std::optional<core::ChatSession>;
+    [[nodiscard]] auto LoadStarredMessages() const -> std::vector<StarredMessageEntry>;
 
     [[nodiscard]] static auto GenerateUuidString() -> std::string;
     [[nodiscard]] static auto GetCurrentEpoch() -> uint64_t;
