@@ -8,7 +8,7 @@
 #/////////////////////////////////////////////////////////////////////////////
 
 cmake_minimum_required(VERSION 3.28)
-project(malama VERSION 0.4.0 LANGUAGES CXX)
+project(malama VERSION 0.4.1 LANGUAGES CXX)
 
 if(POLICY CMP0167)
   cmake_policy(SET CMP0167 NEW)
@@ -166,6 +166,7 @@ add_executable(
   src/ui/error_banner.cpp
   src/ui/generation_ring.cpp
   src/ui/main_frame.cpp
+  src/ui/message_card.cpp
   src/ui/session_params_dlg.cpp
   src/ui/settings_dialog.cpp
   src/ui/sidebar_panel.cpp

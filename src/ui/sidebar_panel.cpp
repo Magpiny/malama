@@ -64,15 +64,15 @@ void SidebarPanel::setup_layout() noexcept {
     header_ptr->SetForegroundColour(wxColour(std::string(constants::body_text_color)));
 
     m_new_chat_btn_ptr =
-        new (std::nothrow) wxButton(this, id_control_new_btn, wxT("➕ New Chat"), wxDefaultPosition,
-                                    wxDefaultSize, wxBU_EXACTFIT);
+        new (std::nothrow) wxButton(this, id_control_new_btn, wxString::FromUTF8("＋  New Chat"),
+                                    wxDefaultPosition, wxSize(-1, 34), wxBORDER_NONE);
     if (m_new_chat_btn_ptr == nullptr) {
         delete header_ptr;
         delete sizer_ptr;
         return;
     }
-    m_new_chat_btn_ptr->SetBackgroundColour(wxColour(std::string(constants::appwindow_bg_color)));
-    m_new_chat_btn_ptr->SetForegroundColour(wxColour(std::string(constants::chatinput_text_color)));
+    m_new_chat_btn_ptr->SetBackgroundColour(wxColour(std::string(constants::fluent_accent_fill)));
+    m_new_chat_btn_ptr->SetForegroundColour(wxColour("#FFFFFF"));
 
     m_new_chat_btn_ptr->SetToolTip("Initialize a clean conversation workspace session");
     m_new_chat_btn_ptr->SetCursor(wxCursor(wxCURSOR_HAND));

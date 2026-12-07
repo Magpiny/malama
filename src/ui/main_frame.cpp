@@ -400,6 +400,14 @@ void MainFrame::bind_action_events() noexcept {
     Bind(EVT_USER_PROMPT, &MainFrame::on_user_prompt_submitted, this);
     Bind(EVT_LOAD_SESSION, &MainFrame::on_load_session, this);
     Bind(EVT_NEW_CHAT_REQUESTED, &MainFrame::on_new_chat_action, this);
+    Bind(EVT_TOGGLE_MESSAGE_STAR, [this](wxCommandEvent &event) {
+        if (m_history_manager_ptr != nullptr && !m_current_session_id.empty()) {
+            const std::string msg_id = event.GetString().ToStdString(wxConvUTF8);
+            if (!msg_id.empty()) {
+                m_history_manager_ptr->ToggleMessageStar(m_current_session_id, msg_id);
+            }
+        }
+    });
 
     Bind(EVT_CANCEL_GENERATION, [this](wxCommandEvent &WXUNUSED(event)) {
         spdlog::warn("User requested cancellation of active LLM generation.");
@@ -471,9 +479,7 @@ void MainFrame::apply_appearance_settings() noexcept {
     }
 
     if (m_chat_panel_ptr != nullptr) {
-        apply_styles_recursively(m_chat_panel_ptr, main_bg_color, surface_color, main_text_color,
-                                 system_ui_font);
-        // Immediately update wxHtmlWindow canvas background, text color, font family & font size
+        // ChatPanel owns its Fluent 2 canvas, rounded message bubbles, and composer styling
         m_chat_panel_ptr->apply_appearance_settings();
     }
 

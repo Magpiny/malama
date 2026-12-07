@@ -2,7 +2,7 @@
 # Contributor: Wanjare S. <samuelwanjare@protonmail.com>
 
 pkgname=malama
-pkgver=0.4.0
+pkgver=0.4.1
 pkgrel=1
 pkgdesc="Native Linux chat client for local LLMs — no cloud, no browser, no compromise."
 arch=('x86_64')
@@ -34,7 +34,7 @@ optdepends=(
 provides=("${pkgname}")
 conflicts=("${pkgname}-git")
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/magpiny/malama/archive/refs/tags/v${pkgver}.tar.gz")
-# Run `updpkgsums` after tagging v0.4.0 on GitHub
+# Run `updpkgsums` after tagging v0.4.1 on GitHub
 sha256sums=('SKIP')
 
 build() {

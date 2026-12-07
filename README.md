@@ -11,7 +11,7 @@
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-FCC624.svg?logo=linux&logoColor=black)](#build-requirements)
 [![wxWidgets](https://img.shields.io/badge/UI-wxWidgets%203.3-2F6DB2.svg)](https://www.wxwidgets.org/)
 [![Ollama](https://img.shields.io/badge/backend-Ollama-white.svg?logo=ollama&logoColor=black)](https://ollama.com/)
-[![Version](https://img.shields.io/badge/version-0.4.0-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
+[![Version](https://img.shields.io/badge/version-0.4.1-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
 
 [![CI](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml/badge.svg)](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Magpiny/malama?display_name=tag&sort=semver)](https://github.com/Magpiny/malama/releases/latest)
@@ -23,7 +23,7 @@
 ---
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.0 user interface" width="100%">
+  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.1 user interface" width="100%">
 </div>
 
 ---
@@ -32,7 +32,7 @@
 
 - [Overview](#overview)
 - [Why Malama?](#why-malama)
-- [What's New in v0.4.0](#whats-new-in-v040)
+- [What's New in v0.4.1](#whats-new-in-v041)
 - [Roadmap](#roadmap)
   - [Multimodal Asset Ingestion](#multimodal-asset-ingestion)
   - [Context Isolation Boundaries](#context-isolation-boundaries)
@@ -89,15 +89,13 @@ Many desktop AI clients are browser applications packaged as desktop programs. M
 
 ---
 
-## What's New in v0.4.0
+## What's New in v0.4.1
 
-- **Per-Session Inference Tuning & System Prompts:** Full `/api/chat` `options` (`temperature`, `top_p`, `top_k`, `repeat_penalty`, `num_ctx`) and custom system instructions persisted per session in SQLite, with live title-bar status (`Malama v0.4.0 — model [T=0.70 · ctx=8192 · System Prompt]`).
-- **Animated Generation Progress Ring & Accurate Telemetry:** A double-buffered White → Orange → Green status ring in the sidebar paired with Ollama's ground-truth `eval_count` / `eval_duration` token-per-second calculation.
-- **Full Character & Markdown Rendering:** Native support for `~subscript~`, `^superscript^`, `~~strikethrough~~`, `*italic*`, `***bold italic***`, `[links](https://...)`, blockquotes, safe inline HTML (`<sub>`, `<sup>`, `<s>`, `<del>`), and HTML entities (`&alpha;`, `&rarr;`, `&#x2211;`).
-- **Dedicated Chat Canvas Styling & Quick Zoom:** Independent chat background color, text color, font family, and font size in Preferences, plus live `Ctrl++` / `Ctrl+-` / `Ctrl+0` and `Ctrl+MouseWheel` zoom.
-- **Sub-100 MB Memory & Performance Overhaul:** Zero-copy `SyntaxRegistry`, 30 Hz throttled streaming repaints with cached finalized-turn HTML, indexed code-block actions (eliminating 4× hex HTML bloat), and byte-bounded fragment caching.
-- **Security & Stability Hardening:** Non-blocking Preferences Ollama probe, real stream cancellation (`Esc` or spinner click) with socket timeouts, XDG config paths with `0600` permissions, `PRAGMA foreign_keys = ON` cascading deletes, 16 MB zip-bomb cap, and portable release builds (`MALAMA_NATIVE_ARCH=OFF`).
-- **Keyboard Shortcuts & Export:** `Ctrl+N` (New Chat), `Ctrl+Shift+P` (Session Parameters), `Ctrl+E` (Export Session to Markdown), `Esc` (Stop Generation).
+- **Fluent 2 Per-Message Card Canvas (`wxScrolledWindow`):** Replaced the single monolithic HTML view with individual rounded Fluent 2 message cards—your prompts appear in right-aligned accent-tinted bubbles, and Malama's responses appear in left-aligned elevated surface cards with native per-message Copy and Bookmark (☆/★) actions.
+- **60 FPS Streaming & Smart Auto-Scroll:** Older messages are never re-rendered during streaming; only the active response card updates, mid-stream code blocks skip heavy regex highlighting until complete, and auto-scroll respects manual scrolling.
+- **Faster Response Latency:** Added Ollama `keep_alive: "15m"` model residency and a zero-shift read-cursor stream accumulator.
+- **Fluent 2 Visual Polish Across the Entire UI:** Rounded focus-ring input composer, Fluent 2 dark palette (`#1C1D22` canvas, `#262830` cards, `#60CDFF` accent), semantic InfoBar error banners, and refined token budget pill bar.
+- **v0.4.0 Foundation Included:** Per-session inference tuning & system prompts, White → Orange → Green generation ring + exact Ollama `eval_count`/`eval_duration` metrics, full inline Markdown/HTML/entity rendering, dedicated chat canvas styling & zoom, and sub-100 MB memory + security hardening.
 
 ---
 

@@ -18,7 +18,7 @@
 namespace malama::constants {
 
 // Application Metadata
-inline constexpr std::string_view app_version = "0.4.0";
+inline constexpr std::string_view app_version = "0.4.1";
 
 // Default Window Sizing Metrics
 inline constexpr int default_window_width = 1200;
@@ -53,15 +53,22 @@ inline constexpr int input_area_height_pixels = 80;
 inline constexpr int default_sash_position = 300;
 inline constexpr int minimum_pane_size_pixels = 200;
 
-// Malama UI Hex Theme Palette Mappings (zero static-init overhead)
-inline constexpr std::string_view body_text_color = "#f5f5f7";
-inline constexpr std::string_view headers_text_color = "#c4929a";
-inline constexpr std::string_view sidebar_bg_color = "#282c34";
-inline constexpr std::string_view chatpanel_bg_color = "#282c34";
-inline constexpr std::string_view chatinput_text_color = "#c0caf5";
-inline constexpr std::string_view chatinput_bg_color = "#1e1e2e";
-inline constexpr std::string_view appwindow_bg_color = "#1a1b26";
-inline constexpr std::string_view codeblock_bg_color = "#11111b";
+// Fluent 2 Dark Theme Palette Mappings (zero static-init overhead)
+inline constexpr std::string_view body_text_color = "#f3f3f3";
+inline constexpr std::string_view secondary_text_color = "#a6a8b3";
+inline constexpr std::string_view headers_text_color = "#60cdff";
+inline constexpr std::string_view sidebar_bg_color = "#202127";
+inline constexpr std::string_view chatpanel_bg_color = "#1c1d22";
+inline constexpr std::string_view chatinput_text_color = "#f3f3f3";
+inline constexpr std::string_view chatinput_bg_color = "#262830";
+inline constexpr std::string_view appwindow_bg_color = "#1c1d22";
+inline constexpr std::string_view codeblock_bg_color = "#16171c";
+inline constexpr std::string_view fluent_card_bg = "#262830";
+inline constexpr std::string_view fluent_card_border = "#363946";
+inline constexpr std::string_view fluent_user_bubble_bg = "#1b3b5f";
+inline constexpr std::string_view fluent_user_bubble_border = "#2d5d94";
+inline constexpr std::string_view fluent_accent_blue = "#60cdff";
+inline constexpr std::string_view fluent_accent_fill = "#0078d4";
 
 // Button & Icon Styling Metrics
 inline constexpr int icon_button_margin = 4;

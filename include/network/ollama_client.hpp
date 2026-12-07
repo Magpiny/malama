@@ -119,6 +119,7 @@ class OllamaClient final {
     std::atomic<bool> m_is_streaming{false};
     std::atomic<bool> m_cancellation_requested{false};
     std::string m_residual_line_accumulator{};
+    std::size_t m_accumulator_read_offset{0UZ};
 
     std::mutex m_stream_mutex{};
     std::weak_ptr<boost::beast::tcp_stream> m_active_stream{};

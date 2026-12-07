@@ -208,10 +208,22 @@ void OllamaClient::ParseStreamAccumulator(
     const std::function<void(std::string_view)> &token_callback,
     common::StreamStats &stats) noexcept {
     std::size_t newline_position = 0UZ;
-    while ((newline_position = m_residual_line_accumulator.find('\n')) != std::string::npos) {
-        const std::string_view line_view(m_residual_line_accumulator.data(), newline_position);
+    while ((newline_position = m_residual_line_accumulator.find('\n', m_accumulator_read_offset)) !=
+           std::string::npos) {
+        const std::string_view line_view(
+            m_residual_line_accumulator.data() + m_accumulator_read_offset,
+            newline_position - m_accumulator_read_offset);
         ProcessLine(line_view, token_callback, stats);
-        m_residual_line_accumulator.erase(0UZ, newline_position + 1UZ);
+        m_accumulator_read_offset = newline_position + 1UZ;
+    }
+
+    // Compact only once caught up (or when consumed prefix is large) to avoid O(N^2) shifts
+    if (m_accumulator_read_offset == m_residual_line_accumulator.size()) {
+        m_residual_line_accumulator.clear();
+        m_accumulator_read_offset = 0UZ;
+    } else if (m_accumulator_read_offset > 4096UZ) {
+        m_residual_line_accumulator.erase(0UZ, m_accumulator_read_offset);
+        m_accumulator_read_offset = 0UZ;
     }
 }
 
@@ -230,6 +242,7 @@ auto OllamaClient::ExecuteStreamTask(std::string model_name,
 
     m_cancellation_requested.store(false, std::memory_order_release);
     m_residual_line_accumulator.clear();
+    m_accumulator_read_offset = 0UZ;
 
     std::string target_host;
     std::string target_port;
@@ -342,10 +355,14 @@ auto OllamaClient::ExecuteStreamTask(std::string model_name,
     }
 
     // Flush any remaining trailing JSON frame without a terminating newline
-    if (!m_residual_line_accumulator.empty()) {
-        ProcessLine(m_residual_line_accumulator, token_callback, stats);
-        m_residual_line_accumulator.clear();
+    if (m_accumulator_read_offset < m_residual_line_accumulator.size()) {
+        const std::string_view trailing(
+            m_residual_line_accumulator.data() + m_accumulator_read_offset,
+            m_residual_line_accumulator.size() - m_accumulator_read_offset);
+        ProcessLine(trailing, token_callback, stats);
     }
+    m_residual_line_accumulator.clear();
+    m_accumulator_read_offset = 0UZ;
 
     if (status_code >= 400U) {
         stats.m_has_error = true;

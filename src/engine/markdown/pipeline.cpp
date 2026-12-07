@@ -639,8 +639,8 @@ auto Pipeline::decorate_code_block(std::string_view code, const std::string &lan
             sanitized.push_back(ch);
         }
 
-        // STEP 1: Run grammar regexes on sanitized raw code using sentinel markers
-        const auto *syntax = SyntaxRegistry::GetSyntaxFor(lang);
+        // STEP 1: Run grammar regexes on sanitized raw code (skip heavy regexes mid-stream)
+        const auto *syntax = cache_fragments ? SyntaxRegistry::GetSyntaxFor(lang) : nullptr;
         if (syntax != nullptr) {
             std::string marked;
             marked.reserve(sanitized.size() + 64UZ);

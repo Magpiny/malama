@@ -48,11 +48,11 @@ struct EngineConfig final {
  * @brief UI styling rules, colors, and typography settings.
  */
 struct AppearanceConfig final {
-    std::string m_theme_name{"malama_default"};
+    std::string m_theme_name{"malama_fluent2_dark"};
     std::string m_bg_color{constants::chatpanel_bg_color};
     std::string m_surface_color{constants::chatinput_bg_color};
     std::string m_text_primary{constants::chatinput_text_color};
-    std::string m_text_accent{"#c4929a"};
+    std::string m_text_accent{constants::headers_text_color};
     std::string m_code_bg{constants::codeblock_bg_color};
     std::string m_code_keyword{"#ff7b72"};
     std::string m_code_string{"#a5d6ff"};

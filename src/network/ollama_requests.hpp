@@ -61,13 +61,15 @@ struct OllamaChatRequest final {
     std::string m_model{};
     std::vector<ChatMessagePayload> m_messages{};
     bool m_stream{true};
+    std::string m_keep_alive{"15m"};
     OllamaOptionsPayload m_options{};
 
     struct glaze {
         using Type = OllamaChatRequest;
         static constexpr auto value =
             glz::object("model", &Type::m_model, "messages", &Type::m_messages, "stream",
-                        &Type::m_stream, "options", &Type::m_options);
+                        &Type::m_stream, "keep_alive", &Type::m_keep_alive, "options",
+                        &Type::m_options);
     };
 };
 
