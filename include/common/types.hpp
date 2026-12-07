@@ -15,7 +15,8 @@
 #include <string>
 #include <vector>
 
-#include "constants.hpp"
+#include "common/constants.hpp"
+#include "core/models.hpp"
 
 namespace malama::common {
 
@@ -30,7 +31,7 @@ enum class ConfigError : std::uint8_t {
     SchemaMismatch
 };
 
-// New: Explicitly pinned to 1 byte network failure classification engine
+// Explicitly pinned to 1 byte network failure classification
 enum class NetworkError : std::uint8_t {
     HostUnreachable,
     InvalidResponse,
@@ -46,7 +47,7 @@ struct Message {
 struct ModelInfo {
     std::string m_name;
     std::string m_details;
-    std::size_t m_parameter_size{0};
+    std::size_t m_parameter_size{0UZ};
 };
 
 struct Session {
@@ -62,39 +63,18 @@ struct AppSettings {
     bool m_stream_tokens{true};
 };
 
-struct ModelParameters {
-    float m_temperature = constants::chat_temperature;
-    float m_top_p = constants::top_p;
-    int32_t m_top_k = constants::top_k;
-    float m_repeat_penalty = constants::rpt_penalty;
-    uint32_t m_num_ctx = constants::max_chat_length;
-    std::string m_system_prompt;
-};
+/// Single source of truth for per-session inference parameters.
+using SessionParameters = core::ModelParameters;
 
-struct SessionMetadata {
-    std::string m_session_id;
-    std::string m_title;
-    uint64_t m_created_at{0};
-    uint64_t m_updated_at{0};
-    bool m_is_pinned{false};
-    ModelParameters m_parameters{};
-};
-
-struct ChatSession {
-    SessionMetadata m_metadata{};
-    std::vector<Message> m_messages;
-};
-
-/**
- * @brief Configuration parameters for a single LLM session thread.
- */
-struct SessionParameters {
-    float m_temperature{constants::chat_temperature};
-    float m_top_p{constants::top_p};
-    int32_t m_top_k{constants::top_k};
-    float m_repeat_penalty{constants::rpt_penalty};
-    uint32_t m_num_ctx{constants::max_chat_length};
-    std::string m_system_prompt{};
+/// Final / streaming telemetry reported by Ollama's /api/chat stream.
+struct StreamStats final {
+    std::uint64_t m_eval_count{0ULL};
+    std::uint64_t m_eval_duration_ns{0ULL};
+    std::uint64_t m_prompt_eval_count{0ULL};
+    bool m_is_final{false};
+    bool m_has_error{false};
+    bool m_was_cancelled{false};
+    std::string m_error_message{};
 };
 
 }  // namespace malama::common

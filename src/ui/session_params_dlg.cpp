@@ -112,8 +112,8 @@ void SessionParamsDialog::InitializeComponents() noexcept {
         0, wxBOTTOM, 5);
 
     m_system_prompt_ctrl =
-        new wxTextCtrl(this, wxID_ANY, m_params.m_system_prompt, wxDefaultPosition, wxSize(-1, 150),
-                       wxTE_MULTILINE | wxHSCROLL);
+        new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(m_params.m_system_prompt),
+                       wxDefaultPosition, wxSize(-1, 150), wxTE_MULTILINE | wxHSCROLL);
     prompt_box->Add(m_system_prompt_ctrl, 1, wxEXPAND | wxALL, 5);
     main_sizer->Add(prompt_box, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
 
@@ -174,7 +174,7 @@ void SessionParamsDialog::OnResetDefaults(wxCommandEvent & /*event*/) noexcept {
     result.m_top_p = static_cast<float>(m_top_p_ctrl->GetValue());
     result.m_top_k = m_top_k_ctrl->GetValue();
     result.m_repeat_penalty = static_cast<float>(m_repeat_penalty_ctrl->GetValue());
-    result.m_system_prompt = m_system_prompt_ctrl->GetValue().ToStdString();
+    result.m_system_prompt = m_system_prompt_ctrl->GetValue().ToStdString(wxConvUTF8);
     return result;
 }
 

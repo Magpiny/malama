@@ -10,7 +10,9 @@
 #pragma once
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdint>
 #include <glaze/glaze.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,11 +22,12 @@ namespace malama::network {
 
 /**
  * @brief Represents an individual message turn inside an Ollama chat payload.
+ *        m_images is optional so "images" is omitted from JSON unless images are attached.
  */
 struct ChatMessagePayload final {
     std::string m_role{};
     std::string m_content{};
-    std::vector<std::string> m_images{};
+    std::optional<std::vector<std::string>> m_images{};
 
     struct glaze {
         using Type = ChatMessagePayload;
@@ -58,13 +61,15 @@ struct OllamaChatRequest final {
     std::string m_model{};
     std::vector<ChatMessagePayload> m_messages{};
     bool m_stream{true};
+    std::string m_keep_alive{"15m"};
     OllamaOptionsPayload m_options{};
 
     struct glaze {
         using Type = OllamaChatRequest;
         static constexpr auto value =
             glz::object("model", &Type::m_model, "messages", &Type::m_messages, "stream",
-                        &Type::m_stream, "options", &Type::m_options);
+                        &Type::m_stream, "keep_alive", &Type::m_keep_alive, "options",
+                        &Type::m_options);
     };
 };
 

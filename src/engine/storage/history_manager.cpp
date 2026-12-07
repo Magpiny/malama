@@ -19,17 +19,29 @@
 
 namespace malama::engine::storage {
 
+namespace {
+
+[[nodiscard]] auto safe_column_text(sqlite3_stmt *stmt, int col) -> std::string {
+    const auto *raw = reinterpret_cast<const char *>(sqlite3_column_text(stmt, col));
+    return (raw != nullptr) ? std::string(raw) : std::string{};
+}
+
+}  // namespace
+
 HistoryManager::HistoryManager(std::filesystem::path storage_dir)
     : m_storage_dir(std::move(storage_dir)) {
-    if (!std::filesystem::exists(m_storage_dir)) {
-        std::filesystem::create_directories(m_storage_dir);
+    std::error_code fs_err;
+    if (!std::filesystem::exists(m_storage_dir, fs_err)) {
+        std::filesystem::create_directories(m_storage_dir, fs_err);
     }
+    std::filesystem::permissions(m_storage_dir, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace, fs_err);
     m_db_path = m_storage_dir / "history.db";
     InitializeDatabase();
 }
 
 auto HistoryManager::GenerateUuidString() -> std::string {
-    static boost::uuids::random_generator generator;
+    thread_local boost::uuids::random_generator generator;
     return boost::uuids::to_string(generator());
 }
 
@@ -47,6 +59,17 @@ auto HistoryManager::InitializeDatabase() noexcept -> bool {
         return false;
     }
 
+    std::error_code perm_err;
+    std::filesystem::permissions(m_db_path,
+                                 std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace, perm_err);
+
+    // Enforce ON DELETE CASCADE, WAL concurrency, and bounded 2 MB page cache
+    sqlite3_exec(m_db_handle, "PRAGMA foreign_keys = ON;", nullptr, nullptr, nullptr);
+    sqlite3_exec(m_db_handle, "PRAGMA journal_mode = WAL;", nullptr, nullptr, nullptr);
+    sqlite3_exec(m_db_handle, "PRAGMA cache_size = -2000;", nullptr, nullptr, nullptr);
+
     const char *sql_sessions =
         "CREATE TABLE IF NOT EXISTS sessions ("
         "session_id TEXT PRIMARY KEY, "
@@ -58,7 +81,7 @@ auto HistoryManager::InitializeDatabase() noexcept -> bool {
         "top_p REAL DEFAULT 0.9, "
         "top_k INTEGER DEFAULT 40, "
         "repeat_penalty REAL DEFAULT 1.1, "
-        "num_ctx INTEGER DEFAULT 16384, "
+        "num_ctx INTEGER DEFAULT 8192, "
         "system_prompt TEXT DEFAULT '');";
 
     char *error_message = nullptr;
@@ -289,10 +312,8 @@ auto HistoryManager::LoadAllMetadata() const -> std::vector<core::SessionMetadat
     if (result_code == SQLITE_OK) {
         while (sqlite3_step(statement_ptr) == SQLITE_ROW) {
             core::SessionMetadata metadata;
-            metadata.m_session_id =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 0));
-            metadata.m_title =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 1));
+            metadata.m_session_id = safe_column_text(statement_ptr, 0);
+            metadata.m_title = safe_column_text(statement_ptr, 1);
             metadata.m_created_at = static_cast<uint64_t>(sqlite3_column_int64(statement_ptr, 2));
             metadata.m_updated_at = static_cast<uint64_t>(sqlite3_column_int64(statement_ptr, 3));
             metadata.m_is_pinned = sqlite3_column_int(statement_ptr, 4) != 0;
@@ -305,12 +326,9 @@ auto HistoryManager::LoadAllMetadata() const -> std::vector<core::SessionMetadat
                 static_cast<float>(sqlite3_column_double(statement_ptr, 8));
             metadata.m_parameters.m_num_ctx =
                 static_cast<uint32_t>(sqlite3_column_int(statement_ptr, 9));
+            metadata.m_parameters.m_system_prompt = safe_column_text(statement_ptr, 10);
 
-            const char *sys_ptr =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 10));
-            metadata.m_parameters.m_system_prompt = (sys_ptr != nullptr) ? sys_ptr : "";
-
-            metadata_list.push_back(metadata);
+            metadata_list.push_back(std::move(metadata));
         }
         sqlite3_finalize(statement_ptr);
     }
@@ -336,10 +354,8 @@ auto HistoryManager::LoadSession(const std::string &session_id) const
     if (result_code == SQLITE_OK) {
         sqlite3_bind_text(statement_ptr, 1, session_id.c_str(), -1, SQLITE_TRANSIENT);
         if (sqlite3_step(statement_ptr) == SQLITE_ROW) {
-            session_obj.m_metadata.m_session_id =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 0));
-            session_obj.m_metadata.m_title =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 1));
+            session_obj.m_metadata.m_session_id = safe_column_text(statement_ptr, 0);
+            session_obj.m_metadata.m_title = safe_column_text(statement_ptr, 1);
             session_obj.m_metadata.m_created_at =
                 static_cast<uint64_t>(sqlite3_column_int64(statement_ptr, 2));
             session_obj.m_metadata.m_updated_at =
@@ -354,11 +370,8 @@ auto HistoryManager::LoadSession(const std::string &session_id) const
                 static_cast<float>(sqlite3_column_double(statement_ptr, 8));
             session_obj.m_metadata.m_parameters.m_num_ctx =
                 static_cast<uint32_t>(sqlite3_column_int(statement_ptr, 9));
-
-            const char *sys_ptr =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 10));
             session_obj.m_metadata.m_parameters.m_system_prompt =
-                (sys_ptr != nullptr) ? sys_ptr : "";
+                safe_column_text(statement_ptr, 10);
 
             session_exists = true;
         }
@@ -377,15 +390,13 @@ auto HistoryManager::LoadSession(const std::string &session_id) const
         sqlite3_bind_text(statement_ptr, 1, session_id.c_str(), -1, SQLITE_TRANSIENT);
         while (sqlite3_step(statement_ptr) == SQLITE_ROW) {
             core::Message message_obj;
-            message_obj.m_id =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 0));
+            message_obj.m_id = safe_column_text(statement_ptr, 0);
             message_obj.m_role =
                 static_cast<core::MessageRole>(sqlite3_column_int(statement_ptr, 1));
-            message_obj.m_content =
-                reinterpret_cast<const char *>(sqlite3_column_text(statement_ptr, 2));
+            message_obj.m_content = safe_column_text(statement_ptr, 2);
             message_obj.m_timestamp = static_cast<uint64_t>(sqlite3_column_int64(statement_ptr, 3));
             message_obj.m_is_starred = sqlite3_column_int(statement_ptr, 4) != 0;
-            session_obj.m_messages.push_back(message_obj);
+            session_obj.m_messages.push_back(std::move(message_obj));
         }
         sqlite3_finalize(statement_ptr);
     }

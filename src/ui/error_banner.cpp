@@ -51,21 +51,21 @@ void ErrorBanner::ShowAlert(std::string_view message, BannerState state) noexcep
 
     m_message_label_ptr->SetLabel(wxString::FromUTF8(message.data(), message.size()));
 
-    // Strict non-default enum switch processing mapping your explicit hex design specs
+    // Fluent 2 semantic InfoBar palette
     switch (state) {
         case BannerState::ERROR: {
-            SetBackgroundColour(wxColour("#8B0000"));  // Deep Crimson Error Red
-            m_message_label_ptr->SetForegroundColour(wxColour("#FFFFFF"));
+            SetBackgroundColour(wxColour("#442726"));
+            m_message_label_ptr->SetForegroundColour(wxColour("#FF99A4"));
             break;
         }
         case BannerState::WARNING: {
-            SetBackgroundColour(wxColour("#B8860B"));  // Dark Amber/Gold Yellow
-            m_message_label_ptr->SetForegroundColour(wxColour("#FFFFFF"));
+            SetBackgroundColour(wxColour("#433519"));
+            m_message_label_ptr->SetForegroundColour(wxColour("#FCE100"));
             break;
         }
         case BannerState::INFORMATION: {
-            SetBackgroundColour(wxColour("#2F4F4F"));  // Slate Blue-Green Info Channel
-            m_message_label_ptr->SetForegroundColour(wxColour("#F5f5F7"));
+            SetBackgroundColour(wxColour("#1B3B5F"));
+            m_message_label_ptr->SetForegroundColour(wxColour("#60CDFF"));
             break;
         }
     }

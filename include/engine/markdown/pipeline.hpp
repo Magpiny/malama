@@ -1,6 +1,6 @@
 // /////////////////////////////////////////////////////////////////////////////
-// Name:        src/engine/markdown/pipeline.hpp
-// Purpose:     Decoupled zero-allocation markdown pipeline header
+// Name:        include/engine/markdown/pipeline.hpp
+// Purpose:     Decoupled markdown-to-HTML rendering pipeline header
 // Author:      Wanjare S. <samuelwanjare@protonmail.com>
 // Created:     2026-07-01
 // Copyright:   (c) 2026 Magpiny. All rights reserved.
@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "config/config_manager.hpp"
-#include "engine/markdown/syntax_registry.hpp"
 #include "engine/markdown/token.hpp"
 
 namespace malama::engine::markdown {
@@ -36,38 +35,59 @@ class Pipeline final {
     Pipeline(Pipeline &&) noexcept = default;
     auto operator=(Pipeline &&) noexcept -> Pipeline & = default;
 
-    [[nodiscard]] auto process(std::string_view raw_markdown) const -> std::string;
+    /// Updates active theme configuration without reconstructing the pipeline.
+    void set_theme(config::AppearanceConfig theme) noexcept;
+
+    /**
+     * @brief Renders raw Markdown to wxHtmlWindow-compatible HTML.
+     * @param raw_markdown Input Markdown text.
+     * @param code_blocks_out Optional sink receiving raw code blocks indexed by ID for
+     *        compact malama://copy_code:<id> links (avoids 4x hex HTML bloat).
+     * @param cache_fragments Set to false while actively streaming tokens to prevent
+     *        partial-snapshot cache pollution.
+     */
+    [[nodiscard]] auto process(std::string_view raw_markdown,
+                               std::vector<std::string> *code_blocks_out = nullptr,
+                               bool cache_fragments = true) const -> std::string;
 
    private:
-    // Fixes Issue 7: Utility token factory made static
     [[nodiscard]] static auto tokenize(std::string_view text_content) -> std::vector<Token>;
 
-    [[nodiscard]] auto decorate_inline_text(std::string_view text_content) const -> std::string;
+    [[nodiscard]] auto decorate_inline_text(std::string_view text_content,
+                                            bool cache_fragments) const -> std::string;
 
-    [[nodiscard]] auto decorate_code_block(std::string_view code, const std::string &lang) const
-        -> std::string;
+    [[nodiscard]] auto decorate_code_block(std::string_view code, const std::string &lang,
+                                           std::vector<std::string> *code_blocks_out,
+                                           bool cache_fragments) const -> std::string;
 
-    [[nodiscard]] auto emit(const std::vector<Token> &tokens) const -> std::string;
+    [[nodiscard]] auto emit(const std::vector<Token> &tokens,
+                            std::vector<std::string> *code_blocks_out,
+                            bool cache_fragments) const -> std::string;
 
-    // Decoupled Structural Handlers
     void handle_header(const Token &token_ref, std::string &html_output,
-                       std::string_view size_modifier) const;
+                       std::string_view size_modifier, bool cache_fragments) const;
 
     void handle_list(const Token &token_ref, std::string &html_output, ListStatePair flags,
-                     std::string_view list_tag) const;
+                     std::string_view list_tag, bool cache_fragments) const;
 
-    void handle_paragraph(const Token &token_ref, std::string &html_output) const;
-    void handle_code_block(const Token &token_ref, std::string &html_output) const;
+    void handle_paragraph(const Token &token_ref, std::string &html_output,
+                          bool cache_fragments) const;
 
-    // Fixes Issue 2: Stateless visual break layout made static
+    void handle_blockquote(const Token &token_ref, std::string &html_output,
+                           bool cache_fragments) const;
+
+    void handle_code_block(const Token &token_ref, std::string &html_output,
+                           std::vector<std::string> *code_blocks_out,
+                           bool cache_fragments) const;
+
     static void handle_divider(std::string &html_output);
 
-    auto scan_and_emit_table(const std::vector<Token> &tokens, size_t &current_idx,
+    auto scan_and_emit_table(const std::vector<Token> &tokens, std::size_t &current_idx,
                              std::string &html_output,
-                             const std::function<void()> &close_active_lists) const -> bool;
+                             const std::function<void()> &close_active_lists,
+                             bool cache_fragments) const -> bool;
 
     config::AppearanceConfig m_theme;
-    SyntaxRegistry m_registry;
 };
 
 }  // namespace malama::engine::markdown

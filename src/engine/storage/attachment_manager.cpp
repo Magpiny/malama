@@ -75,7 +75,7 @@ auto AttachmentManager::AnalyzeAndAdd(const std::string &file_path) noexcept
         return std::unexpected(IngestionError::IMAGE_TOO_LARGE);
     }
 
-    if (extension_lower == ".pdf" && file_size > max_pdf_size_bytes) {
+    if (type == AttachmentType::TEXT_DOCUMENT && file_size > max_pdf_size_bytes) {
         return std::unexpected(IngestionError::DOCUMENT_TOO_LARGE);
     }
 

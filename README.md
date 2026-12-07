@@ -11,7 +11,7 @@
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-FCC624.svg?logo=linux&logoColor=black)](#build-requirements)
 [![wxWidgets](https://img.shields.io/badge/UI-wxWidgets%203.3-2F6DB2.svg)](https://www.wxwidgets.org/)
 [![Ollama](https://img.shields.io/badge/backend-Ollama-white.svg?logo=ollama&logoColor=black)](https://ollama.com/)
-[![Version](https://img.shields.io/badge/version-0.3.1-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
+[![Version](https://img.shields.io/badge/version-0.4.1-0A7EA4.svg)](https://github.com/Magpiny/malama/releases)
 
 [![CI](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml/badge.svg)](https://github.com/Magpiny/malama/actions/workflows/ci_cd.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Magpiny/malama?display_name=tag&sort=semver)](https://github.com/Magpiny/malama/releases/latest)
@@ -23,7 +23,7 @@
 ---
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.3.1 user interface" width="100%">
+  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.1 user interface" width="100%">
 </div>
 
 ---
@@ -32,7 +32,8 @@
 
 - [Overview](#overview)
 - [Why Malama?](#why-malama)
-- [What's New in v0.3.1](#whats-new-in-v0.3.1)
+- [What's New in v0.4.1](#whats-new-in-v041)
+- [Roadmap](#roadmap)
   - [Multimodal Asset Ingestion](#multimodal-asset-ingestion)
   - [Context Isolation Boundaries](#context-isolation-boundaries)
   - [Extended Ollama Context Allocation](#extended-ollama-context-allocation)
@@ -88,14 +89,23 @@ Many desktop AI clients are browser applications packaged as desktop programs. M
 
 ---
 
-## What's New in v0.3.1
+## What's New in v0.4.1
 
-### memory
-    - Switch from single-prompt requests to full conversation replay so the model sees prior turns.
-    - The model can now reference previous conversation in a session and use the history(memory/brain) as context
-       to provide more accurate answers
-### website
-   The App has a new beautiful home 
+- **Fluent 2 Per-Message Card Canvas (`wxScrolledWindow`):** Replaced the single monolithic HTML view with individual rounded Fluent 2 message cards—your prompts appear in right-aligned accent-tinted bubbles, and Malama's responses appear in left-aligned elevated surface cards with native per-message Copy and Bookmark (☆/★) actions.
+- **60 FPS Streaming & Smart Auto-Scroll:** Older messages are never re-rendered during streaming; only the active response card updates, mid-stream code blocks skip heavy regex highlighting until complete, and auto-scroll respects manual scrolling.
+- **Faster Response Latency:** Added Ollama `keep_alive: "15m"` model residency and a zero-shift read-cursor stream accumulator.
+- **Fluent 2 Visual Polish Across the Entire UI:** Rounded focus-ring input composer, Fluent 2 dark palette (`#1C1D22` canvas, `#262830` cards, `#60CDFF` accent), semantic InfoBar error banners, and refined token budget pill bar.
+- **v0.4.0 Foundation Included:** Per-session inference tuning & system prompts, White → Orange → Green generation ring + exact Ollama `eval_count`/`eval_duration` metrics, full inline Markdown/HTML/entity rendering, dedicated chat canvas styling & zoom, and sub-100 MB memory + security hardening.
+
+---
+
+## Roadmap
+
+- **v0.4.0 (Current):** Session parameter tuning, system prompts, full Markdown/character rendering, White → Orange → Green generation ring, dedicated chat canvas styling, sub-100 MB memory optimization, and security hardening.
+- **v0.5.0 (Next — Tools):** Local tool & function-calling support via Ollama tool schemas (filesystem search, shell/command sandboxing, web/API fetchers, structured tool-call UI cards).
+- **v0.6.0 (Planned — Agents):** Multi-step autonomous agent workflows, planning loops, tool-chaining, and persistent agent memory.
+
+---
 
 ### Multimodal Asset Ingestion (v0.2.7)
 
@@ -511,7 +521,7 @@ The workflow is defined in [`.github/workflows/ci_cd.yml`](.github/workflows/ci_
 
 #### Automated Release Deployment (`package-appimage`)
 
-- Runs when a version tag such as `v0.2.9` is pushed.
+- Runs when a version tag such as `v0.4.0` is pushed.
 - Compiles optimized release binaries.
 - Packages a standalone AppImage through `scripts/build_appimage.sh`.
 - Publishes `Malama-v*-x86_64.AppImage` to GitHub Releases.

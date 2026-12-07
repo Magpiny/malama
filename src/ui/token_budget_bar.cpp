@@ -39,7 +39,9 @@ void TokenBudgetBar::UpdateUsage(std::size_t used_tokens, std::size_t max_tokens
 
 void TokenBudgetBar::on_paint(wxPaintEvent &WXUNUSED(event)) noexcept {
     wxAutoBufferedPaintDC dc(this);
-    dc.SetBackground(wxBrush(wxColour("#1A0105")));
+    const wxColour parent_bg = (GetParent() != nullptr) ? GetParent()->GetBackgroundColour()
+                                                        : wxColour("#1c1d22");
+    dc.SetBackground(wxBrush(parent_bg));
     dc.Clear();
 
     const wxSize client_size = GetClientSize();
@@ -57,29 +59,29 @@ void TokenBudgetBar::on_paint(wxPaintEvent &WXUNUSED(event)) noexcept {
     const double ratio =
         std::min(1.0, static_cast<double>(m_used_tokens) / static_cast<double>(m_max_tokens));
 
-    // Render Track Background
-    gc_ptr->SetBrush(wxBrush(wxColour("#2D2D2D")));
-    gc_ptr->SetPen(*wxTRANSPARENT_PEN);
-    gc_ptr->DrawRoundedRectangle(0.0, 0.0, width, height, 4.0);
+    // Fluent 2 rounded neutral track with subtle 1px border
+    gc_ptr->SetBrush(wxBrush(wxColour("#262830")));
+    gc_ptr->SetPen(gc_ptr->CreatePen(wxGraphicsPenInfo(wxColour("#363946"), 1.0)));
+    gc_ptr->DrawRoundedRectangle(0.5, 0.5, width - 1.0, height - 1.0, 6.0);
 
-    // Pick Bar Color based on utilization threshold
-    wxColour fill_color("#4CAF50");  // Normal: Green
+    // Fluent 2 semantic fill color
+    wxColour fill_color("#2e7d32");
     if (ratio >= danger_threshold_ratio) {
-        fill_color = wxColour("#E53935");  // Danger: Red
+        fill_color = wxColour("#c42b1c");
     } else if (ratio >= warning_threshold_ratio) {
-        fill_color = wxColour("#FB8C00");  // Warning: Amber
+        fill_color = wxColour("#9d5d00");
     }
 
-    // Render Filled Progress Track
     if (ratio > 0.0) {
         gc_ptr->SetBrush(wxBrush(fill_color));
-        gc_ptr->DrawRoundedRectangle(0.0, 0.0, width * ratio, height, 4.0);
+        gc_ptr->SetPen(*wxTRANSPARENT_PEN);
+        gc_ptr->DrawRoundedRectangle(1.0, 1.0, std::max(8.0, (width - 2.0) * ratio), height - 2.0,
+                                     5.0);
     }
 
-    // Overlay Context Usage Text Label
     wxFont font(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD);
     dc.SetFont(font);
-    dc.SetTextForeground(wxColour("#F5F5F7"));
+    dc.SetTextForeground(wxColour("#F3F3F3"));
 
     const std::string label = std::format("Context Budget: {} / {} tokens ({:.1f}%)", m_used_tokens,
                                           m_max_tokens, ratio * 100.0);

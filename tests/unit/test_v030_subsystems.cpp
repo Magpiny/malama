@@ -13,13 +13,18 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <filesystem>
+#include <glaze/glaze.hpp>
 #include <string>
 #include <vector>
 
+#include "config/config_manager.hpp"
 #include "core/models.hpp"
+#include "engine/markdown/pipeline.hpp"
 #include "engine/storage/attachment_manager.hpp"
 #include "engine/storage/history_manager.hpp"
 #include "engine/token/token_estimator.hpp"
+#include "network/ollama_client.hpp"
+#include "network/ollama_requests.hpp"
 
 namespace malama::tests {
 
@@ -104,6 +109,95 @@ TEST_CASE("HistoryManager handles custom SessionParameters properly", "[unit][st
     REQUIRE(updated->m_metadata.m_parameters.m_num_ctx == 65536);
 
     std::filesystem::remove_all(test_dir);
+}
+
+TEST_CASE("Markdown Pipeline renders full characters, tags, entities, and indexed code blocks",
+          "[unit][markdown][rendering]") {
+    config::AppearanceConfig theme{};
+    engine::markdown::Pipeline pipeline(theme);
+
+    SECTION("Renders subscript, superscript, strikethrough, italic, and HTML entities") {
+        const std::string md =
+            "Water is H~2~O and H<sub>2</sub>O. Energy is E=mc^2^ and x<sup>3</sup>. "
+            "~~removed~~ and <del>old</del> with *italic* and &alpha; &rarr; &#x2211;.";
+        const std::string html = pipeline.process(md, nullptr, false);
+
+        REQUIRE(html.contains("H<sub>2</sub>O"));
+        REQUIRE(html.contains("mc<sup>2</sup>"));
+        REQUIRE(html.contains("x<sup>3</sup>"));
+        REQUIRE(html.contains("<s>removed</s>"));
+        REQUIRE(html.contains("<s>old</s>"));
+        REQUIRE(html.contains("<i>italic</i>"));
+        REQUIRE(html.contains("&alpha;"));
+        REQUIRE(html.contains("&rarr;"));
+        REQUIRE(html.contains("&#x2211;"));
+    }
+
+    SECTION("Neutralizes raw HTML script tags and sentinel control bytes") {
+        const std::string md = "<script>alert(1)</script>\n```cpp\nint x = \x05 1;\n```";
+        std::vector<std::string> blocks;
+        const std::string html = pipeline.process(md, &blocks, false);
+
+        REQUIRE(!html.contains("<script>"));
+        REQUIRE(html.contains("&lt;script&gt;"));
+        REQUIRE(blocks.size() == 1UZ);
+        REQUIRE(html.contains("malama://copy_code:0"));
+        REQUIRE(html.contains("malama://download_code:0"));
+    }
+
+    SECTION("HTML code block comments highlight cleanly without infinite/degenerate expansion") {
+        const std::string md = "```html\n<!-- hello -->\n<div class=\"a\">hi</div>\n```";
+        const std::string html = pipeline.process(md, nullptr, false);
+
+        REQUIRE(html.contains("&lt;!-- hello --&gt;"));
+        REQUIRE(html.contains("&lt;div"));
+    }
+}
+
+TEST_CASE("OllamaChatRequest omits empty images and serializes tuning options accurately",
+          "[unit][network][serialization]") {
+    network::OllamaChatRequest req{
+        .m_model = "ornith:latest",
+        .m_messages =
+            {
+                {.m_role = "system", .m_content = "Speak like a pirate.", .m_images = std::nullopt},
+                {.m_role = "user", .m_content = "Hello", .m_images = std::nullopt},
+            },
+        .m_stream = true,
+        .m_options = {.m_temperature = 0.25F,
+                      .m_top_p = 0.85F,
+                      .m_top_k = 30,
+                      .m_repeat_penalty = 1.2F,
+                      .m_num_ctx = 4096U},
+    };
+
+    std::string json;
+    const auto err = glz::write<glz::opts{.skip_null_members = true}>(req, json);
+    REQUIRE(!err);
+    REQUIRE(!json.contains("\"images\""));
+    REQUIRE(json.contains("\"role\":\"system\""));
+    REQUIRE(json.contains("\"temperature\":0.25"));
+    REQUIRE(json.contains("\"num_ctx\":4096"));
+
+    // Verify ResponseChunk parses Ollama final ground-truth telemetry
+    const std::string done_frame =
+        R"({"model":"ornith:latest","message":{"role":"assistant","content":""},"done":true,"eval_count":120,"eval_duration":3000000000,"prompt_eval_count":42})";
+    network::ResponseChunk chunk{};
+    const auto parse_err =
+        glz::read<glz::opts{.error_on_unknown_keys = false}>(chunk, done_frame);
+    REQUIRE(!parse_err);
+    REQUIRE(chunk.m_done);
+    REQUIRE(chunk.m_eval_count == 120ULL);
+    REQUIRE(chunk.m_eval_duration == 3000000000ULL);
+    REQUIRE(chunk.m_prompt_eval_count == 42ULL);
+}
+
+TEST_CASE("ConfigManager hex color sanitization rejects invalid inputs", "[unit][config]") {
+    REQUIRE(config::is_valid_hex_color("#282c34"));
+    REQUIRE(config::is_valid_hex_color("#ABCDEF"));
+    REQUIRE(!config::is_valid_hex_color("#282c34\" onload=\"x"));
+    REQUIRE(!config::is_valid_hex_color("red"));
+    REQUIRE(config::sanitize_hex_color("invalid", "#11111b") == "#11111b");
 }
 
 }  // namespace malama::tests

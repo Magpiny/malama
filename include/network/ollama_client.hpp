@@ -4,27 +4,28 @@
 // Author:      Wanjare <wanjare@magpiny.dev>
 // Created:     2026-07-07
 // Copyright:   (c) 2026 Magpiny. All rights reserved.
-// Licence:     Apache-2.0
+// Licence:     GPL-3.0-or-later
 // /////////////////////////////////////////////////////////////////////////////
 
 #pragma once
 
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core/tcp_stream.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/cobalt/task.hpp>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <glaze/glaze.hpp>
-#include <optional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 
 #include "common/types.hpp"
@@ -34,8 +35,6 @@ namespace malama::network {
 
 /**
  * @brief Nested message object inside each streamed /api/chat response line.
- *        Ollama's chat endpoint emits token text here, not at a top-level
- *        "response" key (that shape belongs to /api/generate, not /api/chat).
  */
 struct ResponseMessage final {
     std::string m_role{};
@@ -48,17 +47,23 @@ struct ResponseMessage final {
 };
 
 /**
- * @brief Inbound response frame chunk received from the Ollama /api/chat socket stream.
- *        Real shape:
- * {"model":"...","created_at":"...","message":{"role":"assistant","content":"..."},"done":false}
+ * @brief Inbound response frame chunk received from Ollama /api/chat.
+ *        Captures both streamed token text and final ground-truth timing telemetry.
  */
 struct ResponseChunk final {
     ResponseMessage m_message{};
     bool m_done{false};
+    std::uint64_t m_eval_count{0ULL};
+    std::uint64_t m_eval_duration{0ULL};
+    std::uint64_t m_prompt_eval_count{0ULL};
+    std::string m_error{};
+
     struct glaze {
         using Type = ResponseChunk;
         static constexpr auto value =
-            glz::object("message", &Type::m_message, "done", &Type::m_done);
+            glz::object("message", &Type::m_message, "done", &Type::m_done, "eval_count",
+                        &Type::m_eval_count, "eval_duration", &Type::m_eval_duration,
+                        "prompt_eval_count", &Type::m_prompt_eval_count, "error", &Type::m_error);
     };
 };
 
@@ -77,53 +82,50 @@ class OllamaClient final {
 
     [[nodiscard]] auto GetExecutor() noexcept -> boost::asio::io_context::executor_type;
 
-    auto ExecuteStreamTask(std::string model_name, const std::vector<core::Message> &history,
-                           std::string prompt_text, std::vector<std::string> images_payload,
-                           std::function<void(std::string_view)> token_callback) noexcept
-        -> boost::cobalt::task<std::expected<void, common::NetworkError>>;
+    /// Dynamically updates target Ollama host and port (thread-safe).
+    void UpdateEndpoint(std::string host_name, std::string port_number) noexcept;
 
     auto ExecuteStreamTask(std::string model_name, const std::vector<core::Message> &history,
                            std::string prompt_text, common::SessionParameters params,
                            std::vector<std::string> images_payload,
                            std::function<void(std::string_view)> token_callback) noexcept
-        -> boost::cobalt::task<std::expected<void, common::NetworkError>>;
+        -> boost::cobalt::task<std::expected<common::StreamStats, common::NetworkError>>;
 
+    /// Thread-safe cancellation of any in-flight HTTP stream.
     void TriggerActiveGenerationCancellation() noexcept;
 
    private:
-    struct ResponseCache final {
-        static constexpr std::size_t max_cache_entries = 64UZ;
-        std::unordered_map<std::string, std::string> m_lookup_table{};
-        std::vector<std::string> m_access_order{};
-    };
-
-    auto CheckCache(const std::string &cache_key) noexcept -> std::optional<std::string>;
-
-    void UpdateCache(const std::string &cache_key, const std::string &response_value) noexcept;
-
-    // THIS IS THE REAL DEAL!! HERE
     [[nodiscard]] auto PrepareHttpRequest(std::string model_name,
                                           const std::vector<core::Message> &history,
                                           std::string prompt_text,
                                           const common::SessionParameters &params,
-                                          std::vector<std::string> images_payload) const noexcept
-        -> boost::beast::http::request<boost::beast::http::string_body>;
+                                          std::vector<std::string> images_payload,
+                                          std::string_view host_header) const noexcept
+        -> std::expected<boost::beast::http::request<boost::beast::http::string_body>,
+                         common::NetworkError>;
 
-    void ParseStreamAccumulator(const std::function<void(const std::string_view)> &token_callback,
-                                std::string &complete_stream_accumulation) noexcept;
+    void ParseStreamAccumulator(const std::function<void(std::string_view)> &token_callback,
+                                common::StreamStats &stats) noexcept;
+
+    void ProcessLine(std::string_view line_view,
+                     const std::function<void(std::string_view)> &token_callback,
+                     common::StreamStats &stats) noexcept;
 
     boost::asio::io_context m_io_context{};
-    boost::asio::ip::tcp::socket m_socket;
+    mutable std::mutex m_endpoint_mutex{};
     std::string m_host{};
     std::string m_port{};
 
     std::atomic<bool> m_is_streaming{false};
     std::atomic<bool> m_cancellation_requested{false};
     std::string m_residual_line_accumulator{};
+    std::size_t m_accumulator_read_offset{0UZ};
+
+    std::mutex m_stream_mutex{};
+    std::weak_ptr<boost::beast::tcp_stream> m_active_stream{};
 
     boost::asio::executor_work_guard<boost::asio::io_context::executor_type> m_work_guard;
     std::thread m_worker_thread{};
-    ResponseCache m_cache_store{};
 };
 
 }  // namespace malama::network

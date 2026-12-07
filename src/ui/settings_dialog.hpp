@@ -1,5 +1,5 @@
 // /////////////////////////////////////////////////////////////////////////////
-// Name:        include/ui/settings_dialog.hpp
+// Name:        src/ui/settings_dialog.hpp
 // Purpose:     Preferences modal layout configuration for dynamic engines
 // Author:      Wanjare S. <samuelwanjare@protonmail.com>
 // Created:     2026-06-12
@@ -25,7 +25,7 @@
 
 namespace malama::ui {
 
-class SettingsDialog : public wxDialog {
+class SettingsDialog final : public wxDialog {
    public:
     explicit SettingsDialog(wxWindow *parent_ptr);
     ~SettingsDialog() override = default;
@@ -36,13 +36,17 @@ class SettingsDialog : public wxDialog {
     auto operator=(SettingsDialog &&) noexcept -> SettingsDialog & = delete;
 
    private:
-    auto setup_layout() noexcept -> void;
-    auto populate_data() noexcept -> void;
-    auto save_data() noexcept -> void;
+    void setup_layout() noexcept;
+    void populate_data() noexcept;
+    void populate_models_async(const std::string &host, const std::string &port) noexcept;
+    void apply_fetched_models(const std::vector<std::string> &available_models) noexcept;
+    void save_data() noexcept;
+
     void on_save([[maybe_unused]] wxCommandEvent &event) noexcept;
     void on_refresh_models([[maybe_unused]] wxCommandEvent &event) noexcept;
 
-    [[nodiscard]] auto fetch_local_models(const std::string &host, const std::string &port) noexcept
+    [[nodiscard]] static auto fetch_local_models(const std::string &host,
+                                                 const std::string &port) noexcept
         -> std::vector<std::string>;
 
     wxNotebook *m_notebook_ptr{nullptr};
@@ -58,7 +62,7 @@ class SettingsDialog : public wxDialog {
     // Interaction Tab controls
     wxSpinCtrl *m_delay_spin_ptr{nullptr};
 
-    // Appearance Tab Controls (Upgraded v0.2.6 Matrix)
+    // Appearance Tab Controls
     wxColourPickerCtrl *m_bg_picker_ptr{nullptr};
     wxColourPickerCtrl *m_surface_picker_ptr{nullptr};
     wxColourPickerCtrl *m_text_primary_picker_ptr{nullptr};
@@ -69,7 +73,13 @@ class SettingsDialog : public wxDialog {
     wxColourPickerCtrl *m_sidebar_bg_picker_ptr{nullptr};
     wxColourPickerCtrl *m_sidebar_text_picker_ptr{nullptr};
 
-    // Font Typography Customization Controls
+    // Dedicated Chat Canvas Customization Controls
+    wxColourPickerCtrl *m_chat_bg_picker_ptr{nullptr};
+    wxColourPickerCtrl *m_chat_text_picker_ptr{nullptr};
+    wxChoice *m_chat_font_family_choice_ptr{nullptr};
+    wxSpinCtrl *m_chat_font_size_spin_ptr{nullptr};
+
+    // Global UI Typography Controls
     wxChoice *m_font_family_choice_ptr{nullptr};
     wxSpinCtrl *m_font_size_spin_ptr{nullptr};
 
