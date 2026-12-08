@@ -23,7 +23,34 @@
 ---
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.2 user interface" width="100%">
+
+### App Interface Showcase (v0.4.2 — Fluent 2 UI)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/Magpiny/malama/main/assets/malama_ui.png" alt="Malama v0.4.2 Fluent 2 Chat Workspace" width="100%"/><br/>
+      <sub><b>1. Fluent 2 Chat Workspace</b> — Asymmetric rounded bubbles, live token budget, White→Orange→Green ring</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/Magpiny/malama/main/docs/screenshots/malama_config_engine.png" alt="Session Parameter Tuning & System Prompt" width="100%"/><br/>
+      <sub><b>2. Session Parameter Tuning</b> — Per-session Temperature, Context Size, Top-P/K, Repeat Penalty & System Prompt</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/Magpiny/malama/main/docs/screenshots/malama_settings_ui.png" alt="Chat Canvas & Appearance Settings" width="100%"/><br/>
+      <sub><b>3. Appearance & Canvas Styling</b> — Dedicated chat canvas colors, font sizing, and sidebar theme</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/Magpiny/malama/main/docs/screenshots/malama_settings_engine.png" alt="Ollama Engine Configuration" width="100%"/><br/>
+      <sub><b>4. Ollama Engine Settings</b> — Non-blocking `/api/tags` discovery and reasoning filter</sub>
+    </td>
+  </tr>
+</table>
+
+[Explore the interactive tab slider on the Malama Website →](https://magpiny.github.io/malama/#showcase)
+
 </div>
 
 ---
@@ -67,7 +94,7 @@
 
 It connects directly to a local [Ollama](https://ollama.com/) instance over TCP and provides a complete LLM chat workspace without Electron, an embedded browser engine, or a required external cloud service.
 
-Malama idles at approximately **40 MB of RAM**, leaving more system resources available for model inference.
+Malama idles at approximately **40 MB of RAM** and peaks at **~92 MB** (sub-100 MB), leaving more system resources available for model inference.
 
 > [!IMPORTANT]
 > Malama is designed for local inference. Conversations and attached documents remain on your machine unless your Ollama configuration or selected model explicitly communicates with an external service.
@@ -101,9 +128,10 @@ Many desktop AI clients are browser applications packaged as desktop programs. M
 
 ## Roadmap
 
-- **v0.4.0 (Current):** Session parameter tuning, system prompts, full Markdown/character rendering, White → Orange → Green generation ring, dedicated chat canvas styling, sub-100 MB memory optimization, and security hardening.
+- **v0.4.2 (Current):** Fluent 2 per-message card `wxScrolledWindow`, session parameter tuning, system prompts, full Markdown/LaTeX/character rendering, White → Orange → Green generation ring, Starred Messages viewer (`Ctrl+Shift+S`), dedicated chat canvas styling, sub-100 MB memory footprint (~92 MB peak), automated AUR CI, and security hardening.
 - **v0.5.0 (Next — Tools):** Local tool & function-calling support via Ollama tool schemas (filesystem search, shell/command sandboxing, web/API fetchers, structured tool-call UI cards).
 - **v0.6.0 (Planned — Agents):** Multi-step autonomous agent workflows, planning loops, tool-chaining, and persistent agent memory.
+- **v0.7.0 (Planned — Cloud APIs):** Optional cloud API integration—enter your Ollama API key, authenticate via browser flow, and use cloud models seamlessly alongside local models.
 
 ---
 
@@ -173,7 +201,7 @@ Sidebar interaction uses localized `HitTest` checks through `wxEVT_MOTION`. Hand
 
 | Feature | Description |
 | --- | --- |
-| 🪶 **Minimal Footprint** | Idles at approximately 40 MB of RAM, leaving resources available for model inference. |
+| 🪶 **Minimal Footprint** | Idles at ~40 MB and peaks at ~92 MB of RAM (sub-100 MB), leaving resources available for model inference. |
 | 🔒 **Local-First Operation** | Connects directly to a local Ollama instance without requiring a cloud account or browser session. |
 | 💾 **Persistent Sessions** | Stores conversation history locally with SQLite3 and supports pinning, renaming, and deleting sessions. |
 | ⚡ **Low-Latency Streaming** | Uses Boost.Asio for asynchronous TCP communication and real-time token delivery. |
